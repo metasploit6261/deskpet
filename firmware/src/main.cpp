@@ -548,6 +548,25 @@ void loop() {
         }
     }
 
+    // ---- AI 干活 / 出错时把屏幕叫醒（软关机时不打扰）----
+    // 注意：这段必须放在下面"息屏就 return"之前，否则息屏状态下永远醒不过来
+    if (pet.uiDirty && (pet.state == "Energetic" || pet.state == "Anxious")) {
+        lastActiveMs = millis();
+        if (!screenOn && !softOff) wakeScreen();
+    }
+
+    // ---- 心跳：息屏时也要发，否则 PC 端会误判为掉线 ----
+    if (pet.connected && millis() - lastBeat > 5000) {
+        lastBeat = millis();
+        if (charTx) {
+            int mv = batteryMv();
+            char buf[48];
+            snprintf(buf, sizeof(buf), "{\"v\":1,\"b\":%d,\"r\":%d}", mv, pet.rssi);
+            charTx->setValue((uint8_t *)buf, strlen(buf));
+            charTx->notify();
+        }
+    }
+
     // ---- 自动息屏 ----
     if (screenOn && millis() - lastActiveMs > AUTO_OFF_MS) {
         sleepScreen();
@@ -580,29 +599,10 @@ void loop() {
         }
     }
 
-    // 心跳：每 5 秒给 PC 回一条，PC 端据此判断链路
-    if (pet.connected && millis() - lastBeat > 5000) {
-        lastBeat = millis();
-        if (charTx) {
-            int mv = batteryMv();
-            char buf[48];
-            snprintf(buf, sizeof(buf), "{\"v\":1,\"b\":%d,\"r\":%d}", mv, pet.rssi);
-            charTx->setValue((uint8_t *)buf, strlen(buf));
-            charTx->notify();
-        }
-    }
-
     // 蓝牙改了数据就置脏标记，这里统一重绘（只有一个线程碰屏幕）
     if (pet.uiDirty) {
         pet.uiDirty = false;
-
-        // AI 开始干活 / 出错时把屏幕叫醒——相当于"桌宠抬头看你"
-        if (pet.state == "Energetic" || pet.state == "Anxious") {
-            lastActiveMs = millis();
-            if (!screenOn) wakeScreen();
-        }
-
-        if (screenOn && screenIdx == 1) {
+        if (screenIdx == 1) {
             invalidateScreen();      // 连接状态变化时整体重绘，顺便擦掉可能的坏像素
             drawHeader();
             drawDashboard();
