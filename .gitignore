@@ -1,0 +1,27 @@
+# ---------- 第三方内容，不入库 ----------
+# 官方例程仓库：412 MB，自带 .git，单独 clone 即可
+vendor/
+
+# ---------- 构建产物 ----------
+.pio/
+firmware/.pio/
+*.elf
+*.map
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+.venv/
+.pylibs/
+.tmp/
+
+# ---------- 编辑器 / 系统 ----------
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+
+# ---------- 说明 ----------
+# firmware/lib/ 是故意保留入库的（TFT_eSPI / TouchLib / OneButton，36 MB）。
+# 原因：它从 vendor 复制而来，而 vendor 不入库；
+# 如果 lib 也不入库，别人 clone 下来就编不过。
