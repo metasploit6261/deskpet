@@ -114,6 +114,13 @@
 - 附带：`BLE: connected` → `BLE: waiting` 也会残影，标题区用 `fillRect` 整体擦除解决
 - 以后换成 LVGL 就不用管了，它自己会做脏矩形重绘
 
+### 坑 12：`git add` 成功了但什么都没提交（子目录里的空仓库）
+- 现象：`git add firmware/lib` 退出码 0，但 `git status` 里 `firmware/` 始终是一整条未跟踪项，暂存区文件数一直是 0，`git commit` 也就没内容可提
+- 原因：`firmware/` 里有一个**空的嵌套 git 仓库**（`firmware\.git`，0 提交、无远程）。父仓库看到子目录里有 `.git`，会把整个 `firmware/` 当成另一个仓库（gitlink），**里面的文件一律不收录**
+- 排查命令：`git check-ignore -v <文件>`（没输出=没被忽略）；真正的方法是看子目录有没有 `.git`
+- 修法：确认嵌套仓库是空的（`git -C firmware rev-list --count HEAD` 报错 = 无提交）后删掉 `firmware\.git`，父仓库立刻就能看见 613 个文件
+- 教训：**不要在子目录里 `git init`**；VS Code 的「初始化仓库」按钮作用于“当前打开的文件夹”，开错文件夹就会建错仓库
+
 ## 4. 待办
 
 - [x] 首次编译通过（env: Sleep，`[SUCCESS]`，firmware.bin 423KB）

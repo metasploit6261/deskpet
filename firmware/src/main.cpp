@@ -12,6 +12,7 @@
 #include <TFT_eSPI.h>
 #include <Wire.h>
 #include <TouchLib.h>
+#include <OneButton.h>
 #include <esp_adc_cal.h>
 #include <BLEDevice.h>
 #include <BLEServer.h>
@@ -28,6 +29,7 @@
 
 TFT_eSPI tft = TFT_eSPI();
 TouchLib touch(Wire, PIN_IIC_SDA, PIN_IIC_SCL, CTS820_SLAVE_ADDRESS, PIN_TOUCH_RES);
+OneButton button(PIN_BUTTON_1, true);   // BOOT 键，低电平有效
 
 RTC_DATA_ATTR int bootCount = 0;
 
@@ -204,6 +206,108 @@ static void drawTouch(int x, int y) {
     tft.endWrite();
 }
 
+/* ---------------- 双界面：宠物脸 / 数据面板 ----------------
+ * BOOT 键单击切换。宠物界面按情绪改变颜色、呼吸、眨眼、嘴型。
+ */
+static uint8_t screenIdx = 0;          // 0 = 宠物脸，1 = 数据面板
+
+static uint16_t moodColor() {
+    if (pet.state == "Energetic") return tft.color565(0, 200, 255);
+    if (pet.state == "Anxious")   return tft.color565(255, 96, 48);
+    if (pet.state == "Tired")     return tft.color565(120, 132, 150);
+    if (pet.state == "Sleepy")    return tft.color565(40, 80, 170);
+    return tft.color565(46, 204, 113);      // Content
+}
+
+/* 双缓冲画布：整张脸先画在内存里，再一次性推到屏上。
+ * 这是消除"擦一整块再重画"造成闪烁的唯一干净办法。
+ * 320x120x2 = 75 KB，TFT_eSprite 在检测到 PSRAM 时会自动用 ps_calloc 分配。 */
+static TFT_eSprite petCanvas(&tft);
+static bool petCanvasOk = false;
+
+static void drawPetFrame(uint32_t now) {
+    if (!petCanvasOk) return;
+
+    const int cx = 160, cy = 50;
+    const bool energetic = pet.state == "Energetic";
+    const bool anxious   = pet.state == "Anxious";
+    const bool sleepy    = pet.state == "Sleepy";
+    const bool tired     = pet.state == "Tired";
+
+    // 不同情绪不同节奏：精神的跳得快，睡着的几乎不动
+    float speed = energetic ? 260.0f : (anxious ? 200.0f : (sleepy ? 1500.0f : 700.0f));
+    int bob = (int)(sinf(now / speed) * (energetic ? 3 : 2));
+    int r   = 38 + (int)(sinf(now / (speed * 1.6f)) * 3);
+    int jitter = anxious ? (int)random(-1, 2) : 0;
+
+    const uint16_t body = moodColor();
+    const uint16_t bg   = TFT_BLACK;
+    const uint16_t ink  = TFT_BLACK;
+    TFT_eSprite &g = petCanvas;
+
+    g.fillSprite(bg);          // 只在内存里清屏，屏上看不到
+
+    // 外圈光晕 + 身体
+    g.fillSmoothCircle(cx, cy + bob, r + 6, g.color565(18, 22, 34), bg);
+    g.fillSmoothCircle(cx + jitter, cy + bob, r, body, bg);
+
+    // 眼睛：精神时睁大，困时半闭，睡时一条线
+    const int ex = 14, ey = -7;
+    const bool blink = (now % 3200) < 130;
+    if (blink || sleepy) {
+        g.fillRect(cx + jitter - ex - 7, cy + bob + ey - 1, 14, 3, ink);
+        g.fillRect(cx + jitter + ex - 7, cy + bob + ey - 1, 14, 3, ink);
+    } else if (tired) {
+        g.fillRect(cx + jitter - ex - 7, cy + bob + ey - 4, 14, 6, ink);
+        g.fillRect(cx + jitter + ex - 7, cy + bob + ey - 4, 14, 6, ink);
+    } else {
+        const int er = energetic ? 8 : 7;
+        g.fillSmoothCircle(cx + jitter - ex, cy + bob + ey, er, ink, body);
+        g.fillSmoothCircle(cx + jitter + ex, cy + bob + ey, er, ink, body);
+        g.fillSmoothCircle(cx + jitter - ex - 2, cy + bob + ey - 2, 2, TFT_WHITE, ink);
+        g.fillSmoothCircle(cx + jitter + ex - 2, cy + bob + ey - 2, 2, TFT_WHITE, ink);
+    }
+
+    // 嘴：用"椭圆挖空"做出笑弧
+    const int my = cy + bob + 16;
+    if (energetic) {
+        g.fillEllipse(cx + jitter, my + 2, 10, 8, ink);     // 张嘴
+    } else if (anxious) {
+        g.fillRect(cx + jitter - 9, my + 4, 18, 3, ink);    // 一条直线
+    } else if (sleepy) {
+        g.fillRect(cx + jitter - 6, my + 3, 12, 2, ink);
+    } else {
+        g.fillEllipse(cx + jitter, my + 3, 12, 8, ink);
+        g.fillEllipse(cx + jitter, my, 12, 8, body);        // 上半挖掉 → 笑脸弧
+    }
+
+    // 底部一行小字
+    char buf[48];
+    if (pet.tokens < 0) snprintf(buf, sizeof(buf), "%s    TOK --", pet.state.c_str());
+    else                snprintf(buf, sizeof(buf), "%s    TOK %ld", pet.state.c_str(), pet.tokens);
+    g.setTextColor(g.color565(90, 110, 130), bg);
+    g.drawString(buf, 6, 100, 1);
+
+    g.pushSprite(0, 22);       // 一次性贴上去，无闪烁
+}
+
+static void redrawCurrentScreen() {
+    tft.fillScreen(TFT_BLACK);
+    if (screenIdx == 1) {
+        invalidateScreen();
+        drawHeader();
+        drawDashboard();
+    } else {
+        drawPetFrame(millis());
+    }
+}
+
+static void toggleScreen() {
+    screenIdx = (screenIdx + 1) % 2;
+    redrawCurrentScreen();
+    Serial.printf("[ui] screen -> %s\n", screenIdx == 0 ? "pet" : "data");
+}
+
 /* ---------------- BLE 回调 ----------------
  * 重要：回调运行在蓝牙协议栈任务里（core 0），主循环在 core 1。
  * 两边同时操作并口屏 = 总线打架 = 花屏。所以回调里【只改数据、只置脏标记】，
@@ -300,6 +404,14 @@ void setup() {
     tft.setRotation(3);
     tft.fillScreen(TFT_BLACK);
 
+    // 宠物界面双缓冲（75 KB，从 PSRAM 分配）
+    petCanvas.setColorDepth(16);
+    petCanvasOk = (petCanvas.createSprite(320, 120) != nullptr);
+    Serial.printf("pet canvas: %s\n", petCanvasOk ? "ok (PSRAM)" : "FAILED - 无缓冲");
+    if (petCanvasOk) {
+        petCanvas.setTextColor(TFT_WHITE, TFT_BLACK);
+    }
+
     drawHeader();
     drawDashboard();
 
@@ -316,20 +428,36 @@ void setup() {
     // 蓝牙
     bleStart();
 
-    drawDashboard();
+    // BOOT 键单击切换界面
+    button.attachClick(toggleScreen);
+
+    // 开机默认显示宠物脸
+    drawPetFrame(millis());
 }
 
 void loop() {
     static uint32_t lastTouch = 0;
     static uint32_t lastBeat = 0;
     static uint32_t lastRefresh = 0;
+    static uint32_t lastFrame = 0;
 
-    if (touch.read()) {
-        uint8_t n = touch.getPointNum();
-        if (n > 0) {
-            TP_Point p = touch.getPoint(0);
-            drawTouch(p.x, p.y);
-            lastTouch = millis();
+    button.tick();          // 必须在 loop 里持续调用，否则按键不响应
+
+    if (screenIdx == 0) {
+        // ---- 宠物界面：动画帧 ----
+        if (millis() - lastFrame > 66) {       // ~15 fps，够顺滑又不占满总线
+            lastFrame = millis();
+            drawPetFrame(millis());
+        }
+    } else {
+        // ---- 数据界面：触摸坐标 ----
+        if (touch.read()) {
+            uint8_t n = touch.getPointNum();
+            if (n > 0) {
+                TP_Point p = touch.getPoint(0);
+                drawTouch(p.x, p.y);
+                lastTouch = millis();
+            }
         }
     }
 
@@ -348,13 +476,15 @@ void loop() {
     // 蓝牙改了数据就置脏标记，这里统一重绘（只有一个线程碰屏幕）
     if (pet.uiDirty) {
         pet.uiDirty = false;
-        invalidateScreen();      // 连接状态变化时整体重绘，顺便擦掉可能的坏像素
-        drawHeader();
-        drawDashboard();
+        if (screenIdx == 1) {
+            invalidateScreen();      // 连接状态变化时整体重绘，顺便擦掉可能的坏像素
+            drawHeader();
+            drawDashboard();
+        }
     }
 
-    // 每秒刷新一次仪表盘（主要为了更新 "last: Ns ago"）
-    if (millis() - lastRefresh > 1000) {
+    // 数据界面每秒刷新一次（主要为了更新 "last: Ns ago"）
+    if (screenIdx == 1 && millis() - lastRefresh > 1000) {
         lastRefresh = millis();
         drawDashboard();
         if (millis() - lastTouch > 3000) {
