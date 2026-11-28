@@ -12,7 +12,6 @@
 #include <TFT_eSPI.h>
 #include <Wire.h>
 #include <TouchLib.h>
-#include <OneButton.h>
 #include <esp_adc_cal.h>
 #include <BLEDevice.h>
 #include <BLEServer.h>
@@ -29,7 +28,6 @@
 
 TFT_eSPI tft = TFT_eSPI();
 TouchLib touch(Wire, PIN_IIC_SDA, PIN_IIC_SCL, CTS820_SLAVE_ADDRESS, PIN_TOUCH_RES);
-OneButton button(PIN_BUTTON_1, true);   // BOOT 键，低电平有效
 
 RTC_DATA_ATTR int bootCount = 0;
 
@@ -305,6 +303,7 @@ static void redrawCurrentScreen() {
 #define AUTO_OFF_MS 45000UL      // 45 秒没动静就息屏
 
 static bool screenOn = true;
+static bool softOff  = false;    // 软关机：只关屏，MCU/BLE 仍运行，按 BOOT 唤醒
 static uint32_t lastActiveMs = 0;
 
 static void toggleScreen() {
@@ -337,29 +336,56 @@ static void wakeScreen() {
     Serial.println("[ui] screen on");
 }
 
-/* ---------------- 长按 BOOT 进入深睡 ----------------
- * 用 LongPressStop（松手那一刻触发），而不是 LongPressStart：
- * 否则"按下就开始睡"，手指还压着 BOOT，会立刻被唤醒，表现成"睡不下去"。
+/* ---------------- 长按 BOOT = 软关机 ----------------
+ * 为什么不进真深睡：深睡会断 BLE、断 USB，而且这块板在"USB 边缘供电 + BLE + 电池"
+ * 的组合下，ext0 唤醒容易被引脚浮空误触发，表现就是"睡了瞬间又醒"或"干脆不睡"。
+ *
+ * 软关机：只关显示和背光，MCU 和 BLE 继续工作。
+ *   - 电流从 ~45mA 降到 ~2mA（400mAh 能撑好几天）
+ *   - BLE 在线 → 它"睡着但耳朵还竖着"，AI 干活时仍能感知
+ *   - 按 BOOT 唤醒，行为稳定、可预测
  */
 static void goToSleep() {
-    Serial.println("[sys] long press -> deep sleep (press BOOT to wake)");
-    Serial.flush();
-
+    softOff = true;
     tft.startWrite();
     tft.fillScreen(TFT_BLACK);
     tft.writecommand(0x28);          // ST7789 关显示
     tft.endWrite();
+    digitalWrite(PIN_LCD_BL, LOW);   // 关背光
+    screenOn = false;
+    Serial.println("[sys] soft off (press BOOT to wake)");
+}
 
-    digitalWrite(PIN_LCD_BL, LOW);
-    digitalWrite(PIN_POWER_ON, LOW); // 断掉屏和触摸的供电
+/* ---------------- 按键轮询 ----------------
+ * 不用 OneButton：它的长按判定依赖 tick() 的调用节奏，主循环里一帧画脸
+ * 要占几十毫秒，容易漏判。这里直接读电平自己计时，行为完全可预测。
+ */
+static bool     btnDown   = false;
+static uint32_t btnDownMs = 0;
 
-    // 深睡期间锁住引脚状态，否则会浮空漏电
-    gpio_hold_en((gpio_num_t)PIN_LCD_BL);
-    gpio_hold_en((gpio_num_t)PIN_POWER_ON);
+static void pollButton() {
+    const bool raw = (digitalRead(PIN_BUTTON_1) == LOW);   // 按下 = 低电平
+    const uint32_t now = millis();
 
-    delay(250);
-    esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_BUTTON_1, 0);  // BOOT 按下（低电平）唤醒
-    esp_deep_sleep_start();
+    if (raw && !btnDown) {          // 按下沿
+        btnDown = true;
+        btnDownMs = now;
+    } else if (!raw && btnDown) {   // 松开沿
+        btnDown = false;
+        const uint32_t held = now - btnDownMs;
+        if (held < 40) return;      // 抖动，忽略
+        if (held >= 1200) {
+            Serial.printf("[btn] hold %lums -> soft off\n", (unsigned long)held);
+            goToSleep();
+        } else if (softOff) {
+            Serial.printf("[btn] click %lums -> wake\n", (unsigned long)held);
+            softOff = false;
+            wakeScreen();
+        } else {
+            Serial.printf("[btn] click %lums -> toggle\n", (unsigned long)held);
+            toggleScreen();
+        }
+    }
 }
 
 /* ---------------- BLE 回调 ----------------
@@ -443,11 +469,6 @@ static void bleStart() {
 
 /* ---------------- 主流程 ---------------- */
 void setup() {
-    // 深睡醒来第一件事：解除上次睡眠时锁住的引脚，否则屏和触摸没电
-    gpio_hold_dis((gpio_num_t)PIN_LCD_BL);
-    gpio_hold_dis((gpio_num_t)PIN_POWER_ON);
-    gpio_hold_dis((gpio_num_t)PIN_TOUCH_RES);
-
     pinMode(PIN_POWER_ON, OUTPUT);
     digitalWrite(PIN_POWER_ON, HIGH);
     pinMode(PIN_LCD_BL, OUTPUT);
@@ -455,7 +476,9 @@ void setup() {
 
     Serial.begin(115200);
     delay(200);
-    Serial.println("\n=== desk pet v0.2 ===");
+    Serial.println("\n=== desk pet v0.6 (autooff 45s) ===");
+    Serial.printf("[sys] 唤醒原因=%d  boot=%d\n",
+                  (int)esp_sleep_get_wakeup_cause(), bootCount);
     bootCount++;
 
     tft.begin();
@@ -487,11 +510,8 @@ void setup() {
     // 蓝牙
     bleStart();
 
-    // BOOT 键：短按切界面，长按（松手时）进深睡
-    button.setDebounceTicks(50);
-    button.setPressTicks(1200);          // 按住 1.2 秒算长按
-    button.attachClick(toggleScreen);
-    button.attachLongPressStop(goToSleep);
+    // BOOT 键：上拉输入，程序里自己判断短按/长按
+    pinMode(PIN_BUTTON_1, INPUT_PULLUP);
 
     // 开机默认显示宠物脸
     lastActiveMs = millis();
@@ -504,7 +524,7 @@ void loop() {
     static uint32_t lastRefresh = 0;
     static uint32_t lastFrame = 0;
 
-    button.tick();          // 必须在 loop 里持续调用，否则按键不响应
+    pollButton();           // 自己轮询按键，短按切界面 / 长按深睡
 
     // ---- 触摸：任何一次触摸都算"有人在"，并会点亮屏幕 ----
     bool touched = false;
@@ -518,13 +538,22 @@ void loop() {
             touched = true;
             lastTouch = millis();
             lastActiveMs = millis();
-            if (!screenOn) wakeScreen();
+            if (!screenOn && !softOff) wakeScreen();   // 软关机时不响应触摸，只按 BOOT 醒
         }
     }
 
     // ---- 自动息屏 ----
     if (screenOn && millis() - lastActiveMs > AUTO_OFF_MS) {
         sleepScreen();
+    }
+
+    // 调试：每 5 秒打印一次"空闲了多久"，用来判断息屏为什么没触发
+    static uint32_t lastDbg = 0;
+    if (millis() - lastDbg > 5000) {
+        lastDbg = millis();
+        Serial.printf("[ui] idle=%lus screen=%d touch_evt=%d btn_raw=%d\n",
+                      (unsigned long)((millis() - lastActiveMs) / 1000), screenOn, touched,
+                      (digitalRead(PIN_BUTTON_1) == LOW) ? 1 : 0);
     }
 
     if (!screenOn) {
