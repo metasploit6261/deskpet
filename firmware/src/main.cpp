@@ -302,10 +302,64 @@ static void redrawCurrentScreen() {
     }
 }
 
+#define AUTO_OFF_MS 45000UL      // 45 秒没动静就息屏
+
+static bool screenOn = true;
+static uint32_t lastActiveMs = 0;
+
 static void toggleScreen() {
     screenIdx = (screenIdx + 1) % 2;
-    redrawCurrentScreen();
+    lastActiveMs = millis();
+    if (screenOn) redrawCurrentScreen();
     Serial.printf("[ui] screen -> %s\n", screenIdx == 0 ? "pet" : "data");
+}
+
+/* ---------------- 自动息屏 ----------------
+ * 只关显示和背光，MCU 和 BLE 继续工作：
+ *   - 背光约 40 mA，关掉之后待机电流只剩 BLE 的 1~2 mA
+ *   - 数据还在收，摸一下屏幕立刻亮，AI 开始干活时也会自动亮
+ * 注意：这不是深睡（深睡会断 BLE），两者分开。
+ */
+
+static void sleepScreen() {
+    tft.writecommand(0x28);          // ST7789 关显示
+    digitalWrite(PIN_LCD_BL, LOW);   // 关背光
+    screenOn = false;
+    Serial.println("[ui] auto screen off");
+}
+
+static void wakeScreen() {
+    tft.writecommand(0x29);          // 开显示
+    digitalWrite(PIN_LCD_BL, HIGH);
+    screenOn = true;
+    lastActiveMs = millis();
+    redrawCurrentScreen();
+    Serial.println("[ui] screen on");
+}
+
+/* ---------------- 长按 BOOT 进入深睡 ----------------
+ * 用 LongPressStop（松手那一刻触发），而不是 LongPressStart：
+ * 否则"按下就开始睡"，手指还压着 BOOT，会立刻被唤醒，表现成"睡不下去"。
+ */
+static void goToSleep() {
+    Serial.println("[sys] long press -> deep sleep (press BOOT to wake)");
+    Serial.flush();
+
+    tft.startWrite();
+    tft.fillScreen(TFT_BLACK);
+    tft.writecommand(0x28);          // ST7789 关显示
+    tft.endWrite();
+
+    digitalWrite(PIN_LCD_BL, LOW);
+    digitalWrite(PIN_POWER_ON, LOW); // 断掉屏和触摸的供电
+
+    // 深睡期间锁住引脚状态，否则会浮空漏电
+    gpio_hold_en((gpio_num_t)PIN_LCD_BL);
+    gpio_hold_en((gpio_num_t)PIN_POWER_ON);
+
+    delay(250);
+    esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_BUTTON_1, 0);  // BOOT 按下（低电平）唤醒
+    esp_deep_sleep_start();
 }
 
 /* ---------------- BLE 回调 ----------------
@@ -389,6 +443,11 @@ static void bleStart() {
 
 /* ---------------- 主流程 ---------------- */
 void setup() {
+    // 深睡醒来第一件事：解除上次睡眠时锁住的引脚，否则屏和触摸没电
+    gpio_hold_dis((gpio_num_t)PIN_LCD_BL);
+    gpio_hold_dis((gpio_num_t)PIN_POWER_ON);
+    gpio_hold_dis((gpio_num_t)PIN_TOUCH_RES);
+
     pinMode(PIN_POWER_ON, OUTPUT);
     digitalWrite(PIN_POWER_ON, HIGH);
     pinMode(PIN_LCD_BL, OUTPUT);
@@ -428,10 +487,14 @@ void setup() {
     // 蓝牙
     bleStart();
 
-    // BOOT 键单击切换界面
+    // BOOT 键：短按切界面，长按（松手时）进深睡
+    button.setDebounceTicks(50);
+    button.setPressTicks(1200);          // 按住 1.2 秒算长按
     button.attachClick(toggleScreen);
+    button.attachLongPressStop(goToSleep);
 
     // 开机默认显示宠物脸
+    lastActiveMs = millis();
     drawPetFrame(millis());
 }
 
@@ -443,6 +506,32 @@ void loop() {
 
     button.tick();          // 必须在 loop 里持续调用，否则按键不响应
 
+    // ---- 触摸：任何一次触摸都算"有人在"，并会点亮屏幕 ----
+    bool touched = false;
+    int tx = 0, ty = 0;
+    if (touch.read()) {
+        uint8_t n = touch.getPointNum();
+        if (n > 0) {
+            TP_Point p = touch.getPoint(0);
+            tx = p.x;
+            ty = p.y;
+            touched = true;
+            lastTouch = millis();
+            lastActiveMs = millis();
+            if (!screenOn) wakeScreen();
+        }
+    }
+
+    // ---- 自动息屏 ----
+    if (screenOn && millis() - lastActiveMs > AUTO_OFF_MS) {
+        sleepScreen();
+    }
+
+    if (!screenOn) {
+        delay(10);
+        return;                 // 息屏后不画任何东西，省电
+    }
+
     if (screenIdx == 0) {
         // ---- 宠物界面：动画帧 ----
         if (millis() - lastFrame > 66) {       // ~15 fps，够顺滑又不占满总线
@@ -451,13 +540,8 @@ void loop() {
         }
     } else {
         // ---- 数据界面：触摸坐标 ----
-        if (touch.read()) {
-            uint8_t n = touch.getPointNum();
-            if (n > 0) {
-                TP_Point p = touch.getPoint(0);
-                drawTouch(p.x, p.y);
-                lastTouch = millis();
-            }
+        if (touched) {
+            drawTouch(tx, ty);
         }
     }
 
@@ -476,7 +560,14 @@ void loop() {
     // 蓝牙改了数据就置脏标记，这里统一重绘（只有一个线程碰屏幕）
     if (pet.uiDirty) {
         pet.uiDirty = false;
-        if (screenIdx == 1) {
+
+        // AI 开始干活 / 出错时把屏幕叫醒——相当于"桌宠抬头看你"
+        if (pet.state == "Energetic" || pet.state == "Anxious") {
+            lastActiveMs = millis();
+            if (!screenOn) wakeScreen();
+        }
+
+        if (screenOn && screenIdx == 1) {
             invalidateScreen();      // 连接状态变化时整体重绘，顺便擦掉可能的坏像素
             drawHeader();
             drawDashboard();
