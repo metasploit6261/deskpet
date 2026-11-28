@@ -127,32 +127,37 @@ static void invalidateScreen() {
     forceRedraw = true;
 }
 
-static void putLine(int idx, int y, const String &text, uint16_t fg = TFT_GREEN) {
+static int charWidth(uint8_t font) {
+    return (font == 1) ? 6 : (font == 2 ? 8 : (font == 4 ? 16 : 8));
+}
+
+static void putLine(int idx, int y, const String &text, uint16_t fg = TFT_GREEN, uint8_t font = 2) {
     if (!forceRedraw && lastLine[idx] == text) return;
     lastLine[idx] = text;
 
     // 补空格到固定宽度再画：否则文字变短时（100% -> 12%）右侧旧的字符
     // 不会被覆盖，屏上会留下"两个百分号"这种残影。
+    const int maxChars = (320 - 8) / charWidth(font);
     String padded = text;
-    while (padded.length() < 46) padded += ' ';
+    while ((int)padded.length() < maxChars) padded += ' ';
 
     tft.startWrite();
     tft.setTextColor(fg, TFT_BLACK);
-    tft.drawString(padded, 4, y, 1);
+    tft.drawString(padded, 4, y, font);
     tft.endWrite();
 }
 
 static String lastHeader;
 static void drawHeader() {
-    String b = pet.connected ? "BLE: connected" : "BLE: waiting";
+    String b = pet.connected ? "BLE:ON" : "BLE:--";
     if (!forceRedraw && lastHeader == b) return;
     lastHeader = b;
     tft.startWrite();
-    tft.fillRect(0, 0, 320, 22, TFT_BLACK);
+    tft.fillRect(0, 0, 320, 20, TFT_BLACK);
     tft.setTextColor(TFT_CYAN, TFT_BLACK);
-    tft.drawString("DESK PET  v0.2", 4, 4, 2);
+    tft.drawString("DESK PET", 4, 2, 2);
     tft.setTextColor(pet.connected ? TFT_GREEN : TFT_DARKGREY, TFT_BLACK);
-    tft.drawString(b, 210, 8, 1);
+    tft.drawString(b, 250, 2, 2);
     tft.endWrite();
 }
 
@@ -162,45 +167,43 @@ static void drawHeader() {
 static void drawDashboard() {
     char buf[64];
 
+    // 主数据全部用 font 2（16px 高），比 font 1 大一倍
     if (pet.tokens < 0) {
-        putLine(0, 30, "tokens: --");
+        putLine(0, 22, "TOK --");
     } else if (pet.limit > 0) {
-        snprintf(buf, sizeof(buf), "tokens: %ld / %ld  (%d%%)",
+        snprintf(buf, sizeof(buf), "TOK %ld/%ld %d%%",
                  pet.tokens, pet.limit, (int)(pet.tokens * 100 / pet.limit));
-        putLine(0, 30, buf);
+        putLine(0, 22, buf);
     } else {
-        snprintf(buf, sizeof(buf), "tokens: %ld", pet.tokens);
-        putLine(0, 30, buf);
+        snprintf(buf, sizeof(buf), "TOK %ld", pet.tokens);
+        putLine(0, 22, buf);
     }
 
-    snprintf(buf, sizeof(buf), "cpu   : %d%%", pet.cpu);
-    putLine(1, 44, buf);
+    snprintf(buf, sizeof(buf), "CPU %d%%", pet.cpu);
+    putLine(1, 42, buf);
 
-    String stateLine = String("state : ") + pet.state + (pet.paused ? "  [PAUSED]" : "");
-    putLine(2, 58, stateLine, pet.state == "err" ? TFT_RED : TFT_GREEN);
+    String stateLine = String("ST ") + pet.state + (pet.paused ? " PAUSE" : "");
+    putLine(2, 62, stateLine, pet.state == "Anxious" ? TFT_RED : TFT_GREEN);
 
     int mv = batteryMv();
-    if (mv > 4300) snprintf(buf, sizeof(buf), "bat   : USB power");
-    else           snprintf(buf, sizeof(buf), "bat   : %d mV", mv);
-    putLine(3, 72, buf);
-
-    snprintf(buf, sizeof(buf), "rssi  : %d dBm   boot: %d", pet.rssi, bootCount);
-    putLine(4, 86, buf);
+    if (mv > 4300) snprintf(buf, sizeof(buf), "BAT USB");
+    else           snprintf(buf, sizeof(buf), "BAT %dmV", mv);
+    putLine(3, 82, buf);
 
     uint32_t age = (millis() - pet.lastPacketMs) / 1000;
-    if (pet.lastPacketMs == 0)      putLine(5, 100, "last  : no data yet", TFT_YELLOW);
-    else if (age > 30)              putLine(5, 100, String("last  : LOST ") + age + "s", TFT_RED);
-    else                            putLine(5, 100, String("last  : ") + age + "s ago", TFT_GREEN);
+    if (pet.lastPacketMs == 0)      putLine(4, 102, "LAST --", TFT_YELLOW);
+    else if (age > 30)              putLine(4, 102, String("LOST ") + age + "s", TFT_RED);
+    else                            putLine(4, 102, String("LAST ") + age + "s", TFT_GREEN);
 
     forceRedraw = false;
 }
 
 static void drawTouch(int x, int y) {
     char buf[40];
-    snprintf(buf, sizeof(buf), "touch : %3d, %3d", x, y);
+    snprintf(buf, sizeof(buf), "TOUCH %3d,%3d            ", x, y);
     tft.startWrite();
     tft.setTextColor(TFT_YELLOW, TFT_BLACK);
-    tft.drawString(buf, 4, 130, 1);
+    tft.drawString(buf, 4, 128, 2);      // font 2：16px 高，比 font 1 大一倍
     tft.endWrite();
 }
 
@@ -279,12 +282,15 @@ static void drawPetFrame(uint32_t now) {
         g.fillEllipse(cx + jitter, my, 12, 8, body);        // 上半挖掉 → 笑脸弧
     }
 
-    // 底部一行小字
+    // 左上角：token 和情绪各占一行（脸在中间，左边这块是空的）
     char buf[48];
-    if (pet.tokens < 0) snprintf(buf, sizeof(buf), "%s    TOK --", pet.state.c_str());
-    else                snprintf(buf, sizeof(buf), "%s    TOK %ld", pet.state.c_str(), pet.tokens);
-    g.setTextColor(g.color565(90, 110, 130), bg);
-    g.drawString(buf, 6, 100, 1);
+    g.setTextColor(g.color565(140, 160, 180), bg);
+    if (pet.tokens < 0) snprintf(buf, sizeof(buf), "TOK --");
+    else                snprintf(buf, sizeof(buf), "TOK %ld", pet.tokens);
+    g.drawString(buf, 6, 6, 2);
+
+    g.setTextColor(body, bg);            // 情绪词用身体同色，一眼能对上
+    g.drawString(pet.state, 6, 28, 2);
 
     g.pushSprite(0, 22);       // 一次性贴上去，无闪烁
 }
@@ -610,7 +616,7 @@ void loop() {
         if (millis() - lastTouch > 3000) {
             tft.startWrite();
             tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
-            tft.drawString("touch : ---, ---", 4, 130, 1);
+            tft.drawString("TOUCH ---,---          ", 4, 128, 2);   // 与活动态同字号，不留小字残影
             tft.endWrite();
         }
     }
