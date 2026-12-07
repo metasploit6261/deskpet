@@ -20,8 +20,8 @@ const STATE_FILE = path.join(HOME_DIR, 'deskpet-state.json')
 const STATE_TMP = STATE_FILE + '.tmp'
 const EVENT_LOG = path.join(HOME_DIR, 'deskpet-events.log')
 
-const IDLE_GRACE_MS = 6000      // 兜底：异常情况下 6 秒没事件就判空闲（正常走 end 帧，2.5 秒）
-const END_COOLDOWN_MS = 2500    // 收到 end 帧后等多久再判空闲（留给下一轮 start）
+const IDLE_GRACE_MS = 10000     // 普通事件（start/chunk）后 10 秒没新事件才判空闲：盖住思考停顿
+const END_COOLDOWN_MS = 8000    // 收到 end 帧后等多久再判空闲：要盖住"思考停顿"和短工具调用
 const EVENT_LOG_MAX = 400       // 事件日志行数上限（只用于排查签名）
 
 // 「开始干活」类事件
@@ -44,6 +44,7 @@ let busy = false
 let busyUntil = 0
 let lastEvent = ''
 let logLines = 0
+let lastWriteAt = 0
 
 function describe(value, depth = 0) {
   if (value === null) return 'null'
@@ -92,6 +93,7 @@ function writeState() {
       version: 1,
     }), 'utf8')
     fs.renameSync(STATE_TMP, STATE_FILE)
+    lastWriteAt = Date.now()
   } catch { /* 写失败时保留上次状态，守护进程会按过期处理 */ }
 }
 
@@ -170,11 +172,11 @@ export function apply(ctx) {
     if (!busy) return
     if (Date.now() > busyUntil) {
       markIdle('idle-timeout')
-    } else {
-      // 干活期间定期刷新 updatedAtMs，让读取方能区分"真的在忙"和"插件已经挂了"
+    } else if (Date.now() - lastWriteAt > 2000) {
+      // 心跳保持约 2 秒一次，但检查频率更高，收工判定更跟手
       writeState()
     }
-  }, 2000)
+  }, 500)
   if (typeof timer.unref === 'function') timer.unref()
 
   try {
