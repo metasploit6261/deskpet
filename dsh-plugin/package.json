@@ -1,0 +1,24 @@
+{
+  "name": "@local/deskpet-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "将 DeepSeek Harness 的 agent 活动状态写到本地文件，供桌面宠物（LILYGO T-Display-S3）读取。",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

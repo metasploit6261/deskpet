@@ -34,6 +34,8 @@ DEVICE_NAME = "DeskPet"
 
 STATES = ["Content", "Energetic", "Tired", "Sleepy"]
 DSH_BUSY_WINDOW = 10.0   # DSH 文件多久没动就认为它闲下来了
+DESKPET_STATE_FILE = os.path.expanduser("~/.dsh/deskpet-state.json")
+DESKPET_STATE_MAX_AGE = 25.0   # 状态文件多久没刷新就认为插件没在跑
 IDLE_SLEEP_AFTER = 90.0   # 连续多少秒没有任何活动才进入 Sleepy
 
 
@@ -127,6 +129,23 @@ def dsh_signature():
     except Exception:
         pass
     return sig
+
+
+def dsh_plugin_state():
+    """读 DeskPet 插件写的状态文件。
+
+    返回 True/False 表示忙/闲；返回 None 表示"插件不可用"（没装、没启用、
+    或文件太久没更新），此时调用方退回"文件活动推断"。
+    """
+    try:
+        with open(DESKPET_STATE_FILE, encoding="utf-8") as fp:
+            data = json.load(fp)
+        age = (time.time() * 1000.0 - float(data.get("updatedAtMs", 0))) / 1000.0
+        if age > DESKPET_STATE_MAX_AGE:
+            return None          # 心跳停了：插件没在跑
+        return bool(data.get("busy"))
+    except Exception:
+        return None
 
 
 def real_cpu() -> int:
@@ -281,14 +300,20 @@ async def run_session(args):
 
             if touch_ts["t"] > last_activity:
                 last_activity = touch_ts["t"]
-            # DSH 活动检测：指纹变了就刷新"正在忙"的时间戳
-            if args.dsh:
-                sig = dsh_signature()
-                if sig != prev_sig:
-                    prev_sig = sig
-                    last_dsh_change = time.time()
-            working = time.time() < work_until or (
-                args.dsh and (time.time() - last_dsh_change) < DSH_BUSY_WINDOW)
+            # 优先读插件写的真实状态；插件不可用时退回"文件活动推断"
+            plugin_busy = dsh_plugin_state() if args.dsh else None
+            if plugin_busy is not None:
+                working = plugin_busy or time.time() < work_until
+                source = "plugin"
+            else:
+                if args.dsh:
+                    sig = dsh_signature()
+                    if sig != prev_sig:
+                        prev_sig = sig
+                        last_dsh_change = time.time()
+                working = time.time() < work_until or (
+                    args.dsh and (time.time() - last_dsh_change) < DSH_BUSY_WINDOW)
+                source = "infer"
 
             # 关键：正在干活时也算"有活动"，否则窗口一过就会直接掉进 Sleepy
             if working:

@@ -1,0 +1,171 @@
+/**
+ * DeskPet bridge — 把 Harness 的 agent 活动状态写到本地文件，供桌宠守护进程读取。
+ *
+ * 设计约束：
+ *  1) 绝不改变 Harness 行为：只读事件、从不外抛异常、从不修改参数；
+ *     若某个事件是 waterfall（最后一个参数是 next），原样透传。
+ *  2) 状态文件用「写临时文件 + 改名」保证原子性，避免读到半截 JSON。
+ *  3) 只有在状态"变化"时才写盘；高频的流式事件只刷新时间戳，不写文件。
+ */
+
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+// 允许用环境变量覆盖状态文件位置（便于离线自测与自定义部署）
+const HOME_DIR = process.env.DESKPET_HOME
+  ? path.resolve(process.env.DESKPET_HOME)
+  : path.join(os.homedir(), '.dsh')
+const STATE_FILE = path.join(HOME_DIR, 'deskpet-state.json')
+const STATE_TMP = STATE_FILE + '.tmp'
+const EVENT_LOG = path.join(HOME_DIR, 'deskpet-events.log')
+
+const IDLE_GRACE_MS = 15000     // 收不到任何事件多久后判定空闲（覆盖工具调用间隙）
+const EVENT_LOG_MAX = 400       // 事件日志行数上限（只用于排查签名）
+
+// 「开始干活」类事件
+const BUSY_EVENTS = [
+  'agent/assistant-stream',
+  'assistant/message',
+  'tool/result',
+  'agent/status',
+  'turn/start',
+]
+// 「收工」类事件
+const IDLE_EVENTS = ['turn/end', 'agent/disposed']
+
+// 高频事件不写排查日志，免得把日志刷爆
+const NOISY = new Set(['agent/assistant-stream', 'tool/result'])
+
+let busy = false
+let busyUntil = 0
+let lastEvent = ''
+let logLines = 0
+
+function describe(value, depth = 0) {
+  if (value === null) return 'null'
+  const t = typeof value
+  if (t === 'string') return JSON.stringify(value.length > 60 ? value.slice(0, 60) + '…' : value)
+  if (t === 'number' || t === 'boolean' || t === 'undefined') return String(value)
+  if (t === 'function') return 'fn'
+  if (Array.isArray(value)) {
+    return depth > 1 ? `Array(${value.length})` : `[${value.slice(0, 3).map(v => describe(v, depth + 1)).join(',')}]`
+  }
+  if (t === 'object') {
+    if (depth > 1) return 'Object'
+    const keys = Object.keys(value).slice(0, 8)
+    return `{${keys.map(k => `${k}:${describe(value[k], depth + 1)}`).join(',')}}`
+  }
+  return t
+}
+
+function appendEventLog(name, args) {
+  if (NOISY.has(name) || logLines >= EVENT_LOG_MAX) return
+  logLines++
+  try {
+    fs.appendFileSync(EVENT_LOG, JSON.stringify({
+      t: new Date().toISOString(),
+      event: name,
+      argc: args.length,
+      args: args.map(a => describe(a)).slice(0, 4),
+    }) + '\n', 'utf8')
+  } catch { /* 日志失败不影响主流程 */ }
+}
+
+function writeState() {
+  try {
+    fs.mkdirSync(HOME_DIR, { recursive: true })
+    fs.writeFileSync(STATE_TMP, JSON.stringify({
+      busy,
+      updatedAt: new Date().toISOString(),
+      updatedAtMs: Date.now(),
+      lastEvent,
+      pid: process.pid,
+      version: 1,
+    }), 'utf8')
+    fs.renameSync(STATE_TMP, STATE_FILE)
+  } catch { /* 写失败时保留上次状态，守护进程会按过期处理 */ }
+}
+
+function markBusy(name) {
+  busyUntil = Date.now() + IDLE_GRACE_MS
+  lastEvent = name
+  if (!busy) {
+    busy = true
+    writeState()
+  }
+}
+
+function markIdle(name) {
+  busyUntil = 0
+  lastEvent = name
+  if (busy) {
+    busy = false
+    writeState()
+  }
+}
+
+/** 在一个 ctx 上挂监听，返回清理函数。任何异常都不外抛。 */
+function attach(ctxLike, disposers) {
+  if (!ctxLike || typeof ctxLike.on !== 'function') return
+  const names = [...BUSY_EVENTS, ...IDLE_EVENTS, 'agent/created']
+  for (const name of names) {
+    try {
+      const off = ctxLike.on(name, (...args) => {
+        const maybeNext = args[args.length - 1]
+        try {
+          appendEventLog(name, args)
+          if (name === 'agent/created') {
+            // 顺带把监听挂到该 agent 自己的 ctx 上，覆盖 session 作用域的事件
+            try {
+              const agent = args.find(a => a && typeof a === 'object' && a.ctx)
+              if (agent && agent.ctx !== ctxLike) attach(agent.ctx, disposers)
+            } catch { }
+            // agent 创建本身不算"干活"
+          } else if (IDLE_EVENTS.includes(name)) {
+            markIdle(name)
+          } else {
+            markBusy(name)
+          }
+        } catch { /* 自愈 */ }
+        if (typeof maybeNext === 'function') {
+          try { return maybeNext() } catch { return undefined }
+        }
+        return undefined
+      })
+      if (typeof off === 'function') disposers.push(off)
+    } catch { /* 事件不存在时跳过 */ }
+  }
+}
+
+export function apply(ctx) {
+  busy = false
+  busyUntil = 0
+  lastEvent = 'plugin-start'
+  writeState()
+  try { fs.writeFileSync(EVENT_LOG, '', 'utf8') } catch { }
+
+  const disposers = []
+  attach(ctx, disposers)
+
+  const timer = setInterval(() => {
+    if (!busy) return
+    if (Date.now() > busyUntil) {
+      markIdle('idle-timeout')
+    } else {
+      // 干活期间定期刷新 updatedAtMs，让读取方能区分"真的在忙"和"插件已经挂了"
+      writeState()
+    }
+  }, 2000)
+  if (typeof timer.unref === 'function') timer.unref()
+
+  try {
+    ctx.effect(() => () => {
+      try { clearInterval(timer) } catch { }
+      for (const off of disposers) {
+        try { off() } catch { }
+      }
+      markIdle('plugin-stop')
+    })
+  } catch { /* 老版本没有 effect 时忽略 */ }
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DeskPet 状态桥",
+    "description": "把 agent 的活动状态写到 ~/.dsh/deskpet-state.json，桌面宠物据此在 AI 干活时给出反应。纯观察插件，不改变 agent 的任何行为。",
+    "detail": "docs/DETAIL.md"
+  }
+}

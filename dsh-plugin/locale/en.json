@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DeskPet bridge",
+    "description": "Writes the agent's activity state to ~/.dsh/deskpet-state.json so a desktop pet can react while the AI works. Read-only observer: it never changes agent behavior.",
+    "detail": "docs/DETAIL.md"
+  }
+}
