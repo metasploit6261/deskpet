@@ -45,7 +45,10 @@ let busyUntil = 0
 let lastEvent = ''
 let logLines = 0
 let lastWriteAt = 0
+let lastBusyAt = 0
 let sawExplicitStatus = false   // 收到过 agent/status 后，流式帧只作兜底
+let runningFlag = false         // agent 当前是否 running
+let generatedThisRun = false    // 这一轮 running 里有没有真的生成过
 
 function describe(value, depth = 0) {
   if (value === null) return 'null'
@@ -119,7 +122,8 @@ function frameInfo(args) {
   }
 }
 function markBusy(name, extra, ttl) {
-  busyUntil = Date.now() + (ttl || IDLE_GRACE_MS)
+  lastBusyAt = Date.now()
+  busyUntil = lastBusyAt + (ttl || IDLE_GRACE_MS)
   lastEvent = name
   if (!busy) {
     busy = true
@@ -149,16 +153,19 @@ function attach(ctxLike, disposers) {
         try {
           appendEventLog(name, args)
           if (name === 'agent/status') {
-            // 最权威的信号：status = running | idle
+            // 权威信号：status = running | idle
             const st = args[0]?.status
             sawExplicitStatus = true
             if (st === 'running') {
-              // 何时收工由后续 idle 事件决定，所以给很长的保活时间，不靠超时
-              markBusy('agent/status:running', {}, 10 * 60 * 1000)
+              runningFlag = true
+              generatedThisRun = false      // 还没看到真正的生成
+              // 注意：这里【不】点亮，等第一个流式帧再说
             } else if (st === 'idle') {
+              runningFlag = false
+              generatedThisRun = false
               markIdle('agent/status:idle')
             } else if (st) {
-              markBusy('agent/status:' + st, {}, 10 * 60 * 1000)
+              runningFlag = true
             }
           } else if (name === 'agent/created') {
             // 顺带把监听挂到该 agent 自己的 ctx 上，覆盖 session 作用域的事件
@@ -170,7 +177,6 @@ function attach(ctxLike, disposers) {
           } else if (IDLE_EVENTS.includes(name)) {
             markIdle(name)
           } else if (name === 'agent/assistant-stream') {
-            // 兜底：只有在从未收到 agent/status 的版本上才用流式帧推断
             const t = args[0]?.frame?.type
             if (t === 'end') {
               if (!sawExplicitStatus) {
@@ -178,7 +184,9 @@ function attach(ctxLike, disposers) {
                 lastEvent = 'assistant/end'
               }
             } else {
-              markBusy(name, frameInfo(args))
+              // 看到真正的生成（start/chunk）才算"在干活"
+              generatedThisRun = true
+              markBusy(name, frameInfo(args), 10 * 60 * 1000)
             }
           } else {
             markBusy(name, {})
@@ -197,6 +205,8 @@ function attach(ctxLike, disposers) {
 export function apply(ctx) {
   busy = false
   busyUntil = 0
+  runningFlag = false
+  generatedThisRun = false
   lastEvent = 'plugin-start'
   writeState()
   try { fs.writeFileSync(EVENT_LOG, '', 'utf8') } catch { }
@@ -205,8 +215,13 @@ export function apply(ctx) {
   attach(ctx, disposers)
 
   const timer = setInterval(() => {
-    if (!busy) return
-    if (Date.now() > busyUntil) {
+    if (!busy) {
+      // running 中但一直没生成：说明是后台维护（标题/压缩），保持空闲
+      return
+    }
+    if (!runningFlag && Date.now() - lastBusyAt > 10000) {
+      markIdle('no-longer-running')      // 漏收 idle 事件时的安全网
+    } else if (Date.now() > busyUntil) {
       markIdle('idle-timeout')
     } else if (Date.now() - lastWriteAt > 2000) {
       // 心跳保持约 2 秒一次，但检查频率更高，收工判定更跟手

@@ -67,8 +67,8 @@ D:\大肥鱼\deskpet\dsh-plugin\          ← 源码（已安装为 link，改�
 | 事件 | 处理 |
 |---|---|
 | `frame.type = 'start'` / `'chunk'` | `busy = true` |
-| `frame.type = 'end'` | 8 秒冷却后 `busy = false` |
-| 10 秒没有任何事件 | 兜底置空闲 |
+| `agent/status: idle` | **立即** `busy = false` |
+| `agent/status: running` 但从未产生流式帧 | 视为后台维护，**不点亮** |
 
 冷却时间存在的理由：`end` 之后可能紧接工具调用、思考和下一轮 `start`，
 立刻置空闲会让桌宠在"思考 → 出字 → 调工具"之间反复闪。
