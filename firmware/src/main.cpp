@@ -191,12 +191,31 @@ static int formatTokens(long v, char *buf, size_t n) {
     return 0;
 }
 
+/* 把 16x16 点阵画到画布上。
+ * 不用 drawBitmap：它在旋转过的 sprite 上和文字方向不一致，字形会被画歪。
+ * fillRect 会跟随画布旋转，所以这里按行合并成连续段再填。 */
+static void drawGlyph(TFT_eSPI *g, int x, int y, const uint8_t *glyph, uint16_t color) {
+    for (int row = 0; row < PET_GLYPH_H; row++) {
+        const int lo = glyph[row * 2];
+        const int hi = glyph[row * 2 + 1];
+        const uint32_t bits = ((uint32_t)lo << 8) | (uint32_t)hi;   // 16 位，最高位最左
+        int col = 0;
+        while (col < PET_GLYPH_W) {
+            const bool on = (bits >> (15 - col)) & 1;
+            int run = 1;
+            while (col + run < PET_GLYPH_W && (((bits >> (15 - (col + run))) & 1) == (on ? 1u : 0u))) run++;
+            if (on) g->fillRect(x + col, y + row, run, 1, color);
+            col += run;
+        }
+    }
+}
+
 /* 把 token 数字 + 单位字形画到指定画布上 */
 static void drawTokenValue(TFT_eSPI *g, int x, int y, uint16_t color, int unit, const char *buf) {
     g->drawString(buf, x, y, 2);
     if (unit) {
-        const int gx = x + g->textWidth(buf) + 2;
-        g->drawBitmap(gx, y, unit == 2 ? glyph_yi : glyph_wan, PET_GLYPH_W, PET_GLYPH_H, color);
+        const int gx = x + g->textWidth(buf) + 3;
+        drawGlyph(g, gx, y, unit == 2 ? glyph_yi : glyph_wan, color);
     }
 }
 
@@ -215,9 +234,10 @@ static void drawDashboard() {
         putLine(0, 22, buf);
         if (unit) {                       // 单位字形：putLine 只画 ASCII
             tft.startWrite();
-            tft.drawBitmap(6 + tft.textWidth(buf) + 2, 22,
-                           unit == 2 ? glyph_yi : glyph_wan,
-                           PET_GLYPH_W, PET_GLYPH_H, TFT_GREEN);
+            tft.setTextFont(2);           // textWidth 依赖当前字库状态
+            tft.setTextSize(1);
+            drawGlyph(&tft, 6 + tft.textWidth(buf) + 6, 22,
+                      unit == 2 ? glyph_yi : glyph_wan, TFT_GREEN);
             tft.endWrite();
         }
     }
@@ -398,12 +418,14 @@ static void drawPetFrame(uint32_t now) {
     char buf[48];
     petCanvas.setTextColor(petCanvas.color565(140, 160, 180), TFT_BLACK);
     const int tokUnit = formatTokens(pet.tokens, buf, sizeof(buf));
+    petCanvas.setTextFont(2);      // 必须显式设字库：textWidth 用的是当前字库状态
+    petCanvas.setTextSize(1);
     petCanvas.drawString(buf, 6, 6, 2);
     if (tokUnit) {
-        petCanvas.drawBitmap(6 + petCanvas.textWidth(buf) + 2, 6,
-                             tokUnit == 2 ? glyph_yi : glyph_wan,
-                             PET_GLYPH_W, PET_GLYPH_H,
-                             petCanvas.color565(140, 160, 180));
+        // 留 6px 间距，避免字形压住小数点后的数字
+        drawGlyph(&petCanvas, 6 + petCanvas.textWidth(buf) + 6, 6,
+                  tokUnit == 2 ? glyph_yi : glyph_wan,
+                  petCanvas.color565(140, 160, 180));
     }
 
     // 状态文字要用"显示状态"：睡着被摸醒时画面上已经站起来了，
