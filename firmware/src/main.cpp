@@ -245,6 +245,7 @@ static bool petForceRedraw = true;
 /* 睡眠/唤醒相关的两个时间戳（pickState 里要用，所以放在它前面） */
 static uint32_t awakeUntilMs = 0;        // 睡着被摸醒后的清醒期
 static uint32_t ignoreTouchUntil = 0;    // 唤醒屏幕那一下，别当成"摸头"
+static uint32_t noticeUntilMs = 0;       // "被戳了一下"的轻反馈（只抖位置，不换动画）
 
 /* 按行合并同色像素再 fillRect：比逐像素少几十倍调用 */
 static void drawPstFrame(uint8_t idx, int ox, int oy) {
@@ -330,18 +331,25 @@ static void drawPetFrame(uint32_t now) {
     const int jx = (pet.state == "Anxious") ? (int)random(-2, 3) : 0;
     const uint8_t f = (uint8_t)(curStatePtr->first + curFrameInState);
 
+    // 轻反馈：被戳时左右晃两下（不换帧、不动纵向）
+    int nx = 0;
+    if (now < noticeUntilMs) {
+        const uint32_t e = noticeUntilMs - now;
+        nx = (e > 150) ? 3 : -3;          // 先右后左，各约 150ms
+    }
+
     // 内容没变就不重画
-    static int    lastF = -1, lastLift = 0, lastJx = 0;
+    static int    lastF = -1, lastLift = 0, lastJx = 0, lastNx = 0;
     static long   lastTok = -2;
     static String lastState = "";
     if (!petForceRedraw && f == lastF && lift == lastLift && jx == lastJx &&
-        pet.tokens == lastTok && pet.state == lastState) return;
+        nx == lastNx && pet.tokens == lastTok && pet.state == lastState) return;
     petForceRedraw = false;
-    lastF = f; lastLift = lift; lastJx = jx;
+    lastF = f; lastLift = lift; lastJx = jx; lastNx = nx;
     lastTok = pet.tokens; lastState = pet.state;
 
     petCanvas.fillSprite(TFT_BLACK);      // 纯黑底
-    drawPstFrame(f, PST_OX + jx, PST_OY + lift);
+    drawPstFrame(f, PST_OX + jx + nx, PST_OY + lift);
 
     // 左上角文字
     char buf[48];
@@ -687,6 +695,15 @@ void loop() {
         }
     }
 
+    // ---- 广播看门狗 ----
+    // 实测 ESP32 的 BLE 广播会在一段时间后自己失效（板子看起来正常，但扫不到），
+    // 所以未连接时每 15 秒重新拉起一次广播，让板子能自愈，不用按 RST。
+    static uint32_t lastAdvPoke = 0;
+    if (!pet.connected && millis() - lastAdvPoke > 15000) {
+        lastAdvPoke = millis();
+        BLEDevice::startAdvertising();
+    }
+
     // ---- 自动息屏 ----
     if (screenOn && millis() - lastActiveMs > AUTO_OFF_MS) {
         sleepScreen();
@@ -712,8 +729,12 @@ void loop() {
             if (pet.state == "Sleepy") {
                 // 睡着的时候摸它 = 叫醒，不该跳起来
                 sendBoardEvent("{\"v\":1,\"evt\":\"touch\"}");
-            } else {
+            } else if (pet.state == "Content" || pet.state.length() == 0) {
+                // 只有"站着"的时候摸它才跳；干活/焦虑/累的时候不打断它
                 triggerJump();
+            } else {
+                // 其它状态：只给一个很轻的反馈——左右抖一下，动画照常播
+                noticeUntilMs = millis() + 300;
             }
         }
         if (millis() - lastFrame > 66) {       // ~15 fps，够顺滑又不占满总线
