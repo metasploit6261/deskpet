@@ -131,6 +131,7 @@ def dsh_signature():
     return sig
 
 
+DAEMON_VERSION = 3          # 3 = 支持插件状态 + 状态文件
 STATUS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "daemon-status.json")
 
 
@@ -140,6 +141,7 @@ def write_status(connected: bool, note: str = "") -> None:
         with open(STATUS_FILE, "w", encoding="utf-8") as fp:
             json.dump({
                 "connected": connected,
+                "version": DAEMON_VERSION,
                 "note": note,
                 "pid": os.getpid(),
                 "updatedAtMs": int(time.time() * 1000),

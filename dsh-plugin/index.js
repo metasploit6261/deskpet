@@ -20,7 +20,7 @@ const STATE_FILE = path.join(HOME_DIR, 'deskpet-state.json')
 const STATE_TMP = STATE_FILE + '.tmp'
 const EVENT_LOG = path.join(HOME_DIR, 'deskpet-events.log')
 
-const IDLE_GRACE_MS = 15000     // 兜底：长时间没有任何事件才判空闲
+const IDLE_GRACE_MS = 6000      // 兜底：异常情况下 6 秒没事件就判空闲（正常走 end 帧，2.5 秒）
 const END_COOLDOWN_MS = 2500    // 收到 end 帧后等多久再判空闲（留给下一轮 start）
 const EVENT_LOG_MAX = 400       // 事件日志行数上限（只用于排查签名）
 

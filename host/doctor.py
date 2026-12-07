@@ -98,9 +98,13 @@ async def check_ble():
 
     if status and status.get("connected"):
         age = (time.time() * 1000.0 - float(status.get("updatedAtMs", 0))) / 1000.0
+        ver = status.get("version")
         if age <= 10:
-            line(OK, f"守护进程已连接板子（{age:.1f} 秒前还在推数据）")
+            line(OK, f"守护进程已连接板子（{age:.1f} 秒前还在推数据，daemon v{ver}）")
             line("", "    已连接时板子按 BLE 规范停止广播，扫描不到属于正常现象")
+            if ver is None or int(ver) < 3:
+                line(WARN, "守护进程版本较旧：它不会读插件状态，桌宠会有十几秒延迟")
+                line("", "    → 关掉守护进程窗口，重新双击 deskpet_daemon_anywhere.bat")
             return True
         line(WARN, f"守护进程标记已连接，但 {age:.0f} 秒没推数据了")
     elif status:
