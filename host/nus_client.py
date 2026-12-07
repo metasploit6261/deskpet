@@ -153,6 +153,28 @@ def write_status(connected: bool, note: str = "", state: str = "", source: str =
     except Exception:
         pass
 
+def dsh_session_tokens():
+    """当前会话的累计 token 总数（实时，来自会话投影缓存）。
+
+    缓存里有 tokenUsage.totals，每次请求结束就更新，比 .dshw-usage.json 及时得多。
+    返回 None 表示读不到。
+    """
+    try:
+        cache_dir = os.path.expanduser("~/.dsh/storages/session_projcache/sessions")
+        files = [os.path.join(cache_dir, f) for f in os.listdir(cache_dir) if f.endswith(".json")]
+        if not files:
+            return None
+        newest = max(files, key=os.path.getmtime)
+        with open(newest, encoding="utf-8") as fp:
+            data = json.load(fp)
+        totals = data["record"]["rows"]["tokenUsage"]["val"]["totals"]
+        return (int(totals.get("uncachedInputTokens", 0))
+                + int(totals.get("outputTokens", 0))
+                + int(totals.get("cacheReadTokens", 0)))
+    except Exception:
+        return None
+
+
 def dsh_tokens_since(since_ms: float):
     """统计"某个时刻之后"消耗的 token 数（DSH 自己的用量账本）。
 
@@ -304,6 +326,7 @@ async def run_session(args):
         log(f"已连接（bleak 报告的 MTU={client.mtu_size}，Windows 上这个数字常常不准）")
         write_status(True, "ble connected")
         connect_ms = time.time() * 1000.0   # 从这一刻开始累计 token
+        baseline_tokens = dsh_session_tokens()   # 连接瞬间的会话累计值
         sent_tokens = 0
         sent_requests = 0
         await client.start_notify(CHAR_TX_UUID, on_notify)
@@ -443,10 +466,17 @@ async def run_session(args):
             # 用 DSH 用量账本覆盖 token 数：必须在发送【之前】完成，
             # 否则重新编码的 payload 根本发不出去（曾经踩过这个坑）。
             if args.dsh:
-                tok, nreq = dsh_tokens_since(connect_ms)
-                if tok is not None:
-                    data["t"] = min(int(tok), 2_000_000_000)   # 板子侧 long 是 32 位
-                    data["q"] = nreq
+                cur = dsh_session_tokens()
+                if cur is not None:
+                    # 换了会话或缓存被重置时，重新建立基线而不是显示负数
+                    if baseline_tokens is None or cur < baseline_tokens:
+                        baseline_tokens = cur
+                    data["t"] = min(max(cur - baseline_tokens, 0), 2_000_000_000)
+                else:
+                    # 兜底：退回 DSH 用量账本（有几分钟延迟）
+                    tok, nreq = dsh_tokens_since(connect_ms)
+                    if tok is not None:
+                        data["t"] = min(int(tok), 2_000_000_000)
 
             raw = json.dumps(data, separators=(",", ":")).encode()
             try:
