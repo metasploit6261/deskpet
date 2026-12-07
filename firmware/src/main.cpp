@@ -19,6 +19,7 @@
 #include <BLE2902.h>
 
 #include "pin_config.h"
+#include "pet_glyphs.h"      // 「万」「亿」的 16x16 点阵（字库没有中文）
 
 /* ---------------- 配置 ---------------- */
 #define DEVICE_NAME   "DeskPet"
@@ -164,6 +165,41 @@ static void drawHeader() {
 /* 注意：TFT_eSPI 自带字库里没有中文，屏幕上只能用 ASCII，
  * 否则会显示成乱码或什么都不显示。 */
 
+/* token 数字可能上亿，按中文习惯用「万」「亿」作单位。
+ * 返回单位：0=无 1=万 2=亿（单位字形由调用方画，字库没有中文）。
+ * 必须在所有使用者之前定义（drawDashboard 会用到）。 */
+static int formatTokens(long v, char *buf, size_t n) {
+    if (v < 0) {
+        snprintf(buf, n, "TOK --");
+        return 0;
+    }
+    if (v >= 100000000L) {                 // 1 亿
+        const long d = v / 10000000L;      // 以 0.1 亿为单位
+        snprintf(buf, n, "TOK %ld.%ld", d / 10, d % 10);
+        return 2;
+    }
+    if (v >= 1000000L) {                   // 100 万以上不用小数
+        snprintf(buf, n, "TOK %ld", v / 10000L);
+        return 1;
+    }
+    if (v >= 10000L) {
+        const long d = v / 1000L;          // 以 0.1 万为单位
+        snprintf(buf, n, "TOK %ld.%ld", d / 10, d % 10);
+        return 1;
+    }
+    snprintf(buf, n, "TOK %ld", v);
+    return 0;
+}
+
+/* 把 token 数字 + 单位字形画到指定画布上 */
+static void drawTokenValue(TFT_eSPI *g, int x, int y, uint16_t color, int unit, const char *buf) {
+    g->drawString(buf, x, y, 2);
+    if (unit) {
+        const int gx = x + g->textWidth(buf) + 2;
+        g->drawBitmap(gx, y, unit == 2 ? glyph_yi : glyph_wan, PET_GLYPH_W, PET_GLYPH_H, color);
+    }
+}
+
 static void drawDashboard() {
     char buf[64];
 
@@ -175,8 +211,15 @@ static void drawDashboard() {
                  pet.tokens, pet.limit, (int)(pet.tokens * 100 / pet.limit));
         putLine(0, 22, buf);
     } else {
-        formatTokens(pet.tokens, buf, sizeof(buf));
+        const int unit = formatTokens(pet.tokens, buf, sizeof(buf));
         putLine(0, 22, buf);
+        if (unit) {                       // 单位字形：putLine 只画 ASCII
+            tft.startWrite();
+            tft.drawBitmap(6 + tft.textWidth(buf) + 2, 22,
+                           unit == 2 ? glyph_yi : glyph_wan,
+                           PET_GLYPH_W, PET_GLYPH_H, TFT_GREEN);
+            tft.endWrite();
+        }
     }
 
     snprintf(buf, sizeof(buf), "CPU %d%%", pet.cpu);
@@ -238,14 +281,6 @@ static const int PST_OY = 20;                   // 画布 120 高，80 高居中
 
 static uint32_t jumpStartMs = 0;
 static void triggerJump() { jumpStartMs = millis(); }
-
-/* token 数字可能上亿，屏幕上按 K/M 缩写，避免撑爆一行 */
-static void formatTokens(long v, char *buf, size_t n) {
-    if (v < 0)              snprintf(buf, n, "TOK --");
-    else if (v >= 1000000)  snprintf(buf, n, "TOK %ld.%ldM", v / 1000000, (v % 1000000) / 100000);
-    else if (v >= 1000)     snprintf(buf, n, "TOK %ld.%ldK", v / 1000, (v % 1000) / 100);
-    else                    snprintf(buf, n, "TOK %ld", v);
-}
 
 /* 整屏被清空后必须强制重画一次，否则"内容没变就跳过"会让宠物区一片空白 */
 static bool petForceRedraw = true;
@@ -362,8 +397,14 @@ static void drawPetFrame(uint32_t now) {
     // 左上角文字
     char buf[48];
     petCanvas.setTextColor(petCanvas.color565(140, 160, 180), TFT_BLACK);
-    formatTokens(pet.tokens, buf, sizeof(buf));
+    const int tokUnit = formatTokens(pet.tokens, buf, sizeof(buf));
     petCanvas.drawString(buf, 6, 6, 2);
+    if (tokUnit) {
+        petCanvas.drawBitmap(6 + petCanvas.textWidth(buf) + 2, 6,
+                             tokUnit == 2 ? glyph_yi : glyph_wan,
+                             PET_GLYPH_W, PET_GLYPH_H,
+                             petCanvas.color565(140, 160, 180));
+    }
 
     // 状态文字要用"显示状态"：睡着被摸醒时画面上已经站起来了，
     // 文字还写 Sleepy 会前后矛盾
