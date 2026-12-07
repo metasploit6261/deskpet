@@ -35,6 +35,7 @@ DEVICE_NAME = "DeskPet"
 STATES = ["Content", "Energetic", "Tired", "Sleepy"]
 DSH_BUSY_WINDOW = 10.0   # DSH 文件多久没动就认为它闲下来了
 DESKPET_STATE_FILE = os.path.expanduser("~/.dsh/deskpet-state.json")
+DSH_USAGE_FILE = os.path.expanduser("~/.dsh/.dshw-usage.json")   # DSH 自己的用量账本
 DESKPET_STATE_MAX_AGE = 25.0   # 状态文件多久没刷新就认为插件没在跑
 IDLE_SLEEP_AFTER = 90.0   # 连续多少秒没有任何活动才进入 Sleepy
 
@@ -148,6 +149,26 @@ def write_status(connected: bool, note: str = "") -> None:
             }, fp, ensure_ascii=False)
     except Exception:
         pass
+
+def dsh_tokens_since(since_ms: float):
+    """统计"某个时刻之后"消耗的 token 数（DSH 自己的用量账本）。
+
+    返回 (tokens, 请求数)；文件读不到时返回 (None, 0)。
+    """
+    try:
+        with open(DSH_USAGE_FILE, encoding="utf-8") as fp:
+            data = json.load(fp)
+        total = 0
+        count = 0
+        for evt in data.get("events", []):
+            ts = evt.get("ts")
+            if isinstance(ts, (int, float)) and ts >= since_ms:
+                total += int(evt.get("tokens", 0) or 0)
+                count += 1
+        return total, count
+    except Exception:
+        return None, 0
+
 
 def dsh_plugin_state():
     """读 DeskPet 插件写的状态文件。
@@ -277,6 +298,9 @@ async def run_session(args):
     async with BleakClient(device, disconnected_callback=on_disconnect) as client:
         log(f"已连接（bleak 报告的 MTU={client.mtu_size}，Windows 上这个数字常常不准）")
         write_status(True, "ble connected")
+        connect_ms = time.time() * 1000.0   # 从这一刻开始累计 token
+        sent_tokens = 0
+        sent_requests = 0
         await client.start_notify(CHAR_TX_UUID, on_notify)
 
         # 握手自检：发一条 ping，等板子回 ack。能收到 ack 才说明“写”这条路是通的
@@ -414,6 +438,14 @@ async def run_session(args):
             raw = json.dumps(data, separators=(",", ":")).encode()
             try:
                 await client.write_gatt_char(CHAR_RX_UUID, raw, response=False)
+                if args.dsh:
+                    tok, nreq = dsh_tokens_since(connect_ms)
+                    if tok is not None:
+                        tok = min(int(tok), 2_000_000_000)   # 板子侧 long 是 32 位，防止溢出
+                        sent_tokens, sent_requests = tok, nreq
+                        data["t"] = tok
+                        data["q"] = nreq
+                        raw = json.dumps(data, separators=(",", ":")).encode()
                 print(f"-> {raw.decode():60s}  ({len(raw)} B)", flush=True)
                 write_status(True, "pushing")
             except Exception as e:

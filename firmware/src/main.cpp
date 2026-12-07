@@ -175,7 +175,7 @@ static void drawDashboard() {
                  pet.tokens, pet.limit, (int)(pet.tokens * 100 / pet.limit));
         putLine(0, 22, buf);
     } else {
-        snprintf(buf, sizeof(buf), "TOK %ld", pet.tokens);
+        formatTokens(pet.tokens, buf, sizeof(buf));
         putLine(0, 22, buf);
     }
 
@@ -238,6 +238,14 @@ static const int PST_OY = 20;                   // 画布 120 高，80 高居中
 
 static uint32_t jumpStartMs = 0;
 static void triggerJump() { jumpStartMs = millis(); }
+
+/* token 数字可能上亿，屏幕上按 K/M 缩写，避免撑爆一行 */
+static void formatTokens(long v, char *buf, size_t n) {
+    if (v < 0)              snprintf(buf, n, "TOK --");
+    else if (v >= 1000000)  snprintf(buf, n, "TOK %ld.%ldM", v / 1000000, (v % 1000000) / 100000);
+    else if (v >= 1000)     snprintf(buf, n, "TOK %ld.%ldK", v / 1000, (v % 1000) / 100);
+    else                    snprintf(buf, n, "TOK %ld", v);
+}
 
 /* 整屏被清空后必须强制重画一次，否则"内容没变就跳过"会让宠物区一片空白 */
 static bool petForceRedraw = true;
@@ -354,8 +362,7 @@ static void drawPetFrame(uint32_t now) {
     // 左上角文字
     char buf[48];
     petCanvas.setTextColor(petCanvas.color565(140, 160, 180), TFT_BLACK);
-    if (pet.tokens < 0) snprintf(buf, sizeof(buf), "TOK --");
-    else                snprintf(buf, sizeof(buf), "TOK %ld", pet.tokens);
+    formatTokens(pet.tokens, buf, sizeof(buf));
     petCanvas.drawString(buf, 6, 6, 2);
 
     // 状态文字要用"显示状态"：睡着被摸醒时画面上已经站起来了，

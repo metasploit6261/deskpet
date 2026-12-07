@@ -93,3 +93,20 @@ D:\大肥鱼\deskpet\dsh-plugin\          ← 源码（已安装为 link，改�
 $env:DESKPET_HOME = 'D:\大肥鱼\deskpet\vendor\_plugtest'
 node 你的测试脚本.mjs
 ```
+
+## 累计 token（自蓝牙连接起）
+
+板子顶部那一行 `TOK` 显示的是**本次连接以来消耗的 token 总数**，数据来源不是我们的代理，
+而是 DSH 自己的用量账本 `~/.dsh/.dshw-usage.json`：
+
+```json
+{ "events": [ { "ts": 1796652162003, "model": "deepseek-flash", "cost": 0.0877, "tokens": 3322807 } ] }
+```
+
+守护进程在建立 BLE 连接时记下 `connect_ms`，之后每轮把
+`sum(tokens where ts >= connect_ms)` 推给板子，同时用一个 `q` 字段附带请求次数。
+
+显示做了缩写，避免撑爆一行：`TOK 46.9M`、`TOK 860.3K`、`TOK 512`。
+
+**为什么不用代理统计**：DSH 走的是自己的 API 通道，不经过我们本地代理，
+代理只有把它设成 base_url 时才能看到请求。而用量账本是 DSH 自己写的，最准。
