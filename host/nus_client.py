@@ -136,7 +136,7 @@ DAEMON_VERSION = 3          # 3 = 支持插件状态 + 状态文件
 STATUS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "daemon-status.json")
 
 
-def write_status(connected: bool, note: str = "", state: str = "", source: str = "") -> None:
+def write_status(connected: bool, note: str = "", state: str = "", source: str = "", tokens: int = -1) -> None:
     """把链路真实状态写给 doctor.py，避免"扫不到 = 没连上"的误判。"""
     try:
         with open(STATUS_FILE, "w", encoding="utf-8") as fp:
@@ -146,6 +146,7 @@ def write_status(connected: bool, note: str = "", state: str = "", source: str =
                 "note": note,
                 "state": state,
                 "source": source,
+                "tokens": tokens,
                 "pid": os.getpid(),
                 "updatedAtMs": int(time.time() * 1000),
             }, fp, ensure_ascii=False)
@@ -439,19 +440,19 @@ async def run_session(args):
                     mood = "Content"
                 data = {"v": 1, "t": 12000 + step * 137, "l": 200000,
                         "c": cpu, "s": mood}
+            # 用 DSH 用量账本覆盖 token 数：必须在发送【之前】完成，
+            # 否则重新编码的 payload 根本发不出去（曾经踩过这个坑）。
+            if args.dsh:
+                tok, nreq = dsh_tokens_since(connect_ms)
+                if tok is not None:
+                    data["t"] = min(int(tok), 2_000_000_000)   # 板子侧 long 是 32 位
+                    data["q"] = nreq
+
             raw = json.dumps(data, separators=(",", ":")).encode()
             try:
                 await client.write_gatt_char(CHAR_RX_UUID, raw, response=False)
-                if args.dsh:
-                    tok, nreq = dsh_tokens_since(connect_ms)
-                    if tok is not None:
-                        tok = min(int(tok), 2_000_000_000)   # 板子侧 long 是 32 位，防止溢出
-                        sent_tokens, sent_requests = tok, nreq
-                        data["t"] = tok
-                        data["q"] = nreq
-                        raw = json.dumps(data, separators=(",", ":")).encode()
                 print(f"-> {raw.decode():60s}  ({len(raw)} B)", flush=True)
-                write_status(True, "pushing", str(data.get("s", "?")), source)
+                write_status(True, "pushing", str(data.get("s", "?")), source, int(data.get("t", -1)))
             except Exception as e:
                 log(f"发送失败: {e}")
                 break
