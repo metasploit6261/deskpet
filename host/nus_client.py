@@ -136,7 +136,7 @@ DAEMON_VERSION = 3          # 3 = 支持插件状态 + 状态文件
 STATUS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "daemon-status.json")
 
 
-def write_status(connected: bool, note: str = "") -> None:
+def write_status(connected: bool, note: str = "", state: str = "", source: str = "") -> None:
     """把链路真实状态写给 doctor.py，避免"扫不到 = 没连上"的误判。"""
     try:
         with open(STATUS_FILE, "w", encoding="utf-8") as fp:
@@ -144,6 +144,8 @@ def write_status(connected: bool, note: str = "") -> None:
                 "connected": connected,
                 "version": DAEMON_VERSION,
                 "note": note,
+                "state": state,
+                "source": source,
                 "pid": os.getpid(),
                 "updatedAtMs": int(time.time() * 1000),
             }, fp, ensure_ascii=False)
@@ -181,7 +183,9 @@ def dsh_plugin_state():
             data = json.load(fp)
         age = (time.time() * 1000.0 - float(data.get("updatedAtMs", 0))) / 1000.0
         if age > DESKPET_STATE_MAX_AGE:
-            return None          # 心跳停了：插件没在跑
+            # 文件在、但心跳停了：按"空闲"处理，【不要】退回推断模式。
+            # 推断模式会把 DSH 的后台写盘误判成干活，出现"任务结束又复活"。
+            return False
         return bool(data.get("busy"))
     except Exception:
         return None
@@ -447,7 +451,7 @@ async def run_session(args):
                         data["q"] = nreq
                         raw = json.dumps(data, separators=(",", ":")).encode()
                 print(f"-> {raw.decode():60s}  ({len(raw)} B)", flush=True)
-                write_status(True, "pushing")
+                write_status(True, "pushing", str(data.get("s", "?")), source)
             except Exception as e:
                 log(f"发送失败: {e}")
                 break

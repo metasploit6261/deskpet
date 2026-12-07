@@ -215,18 +215,19 @@ export function apply(ctx) {
   attach(ctx, disposers)
 
   const timer = setInterval(() => {
-    if (!busy) {
-      // running 中但一直没生成：说明是后台维护（标题/压缩），保持空闲
-      return
+    // 注意：不管忙闲都要写心跳。否则空闲一段时间后状态文件"过期"，
+    // 守护进程会以为插件挂了、退回"文件活动推断"，从而把后台写盘误判成干活。
+    if (busy) {
+      if (!runningFlag && Date.now() - lastBusyAt > 10000) {
+        markIdle('no-longer-running')      // 漏收 idle 事件时的安全网
+        return
+      }
+      if (Date.now() > busyUntil) {
+        markIdle('idle-timeout')
+        return
+      }
     }
-    if (!runningFlag && Date.now() - lastBusyAt > 10000) {
-      markIdle('no-longer-running')      // 漏收 idle 事件时的安全网
-    } else if (Date.now() > busyUntil) {
-      markIdle('idle-timeout')
-    } else if (Date.now() - lastWriteAt > 2000) {
-      // 心跳保持约 2 秒一次，但检查频率更高，收工判定更跟手
-      writeState()
-    }
+    if (Date.now() - lastWriteAt > 2000) writeState()
   }, 500)
   if (typeof timer.unref === 'function') timer.unref()
 
