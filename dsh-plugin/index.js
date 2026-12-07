@@ -97,12 +97,33 @@ function writeState() {
   } catch { /* 写失败时保留上次状态，守护进程会按过期处理 */ }
 }
 
-function markBusy(name) {
+function logTransition(from, to, name, extra) {
+  try {
+    fs.appendFileSync(EVENT_LOG, JSON.stringify({
+      t: new Date().toISOString(),
+      transition: `${from}->${to}`,
+      event: name,
+      ...extra,
+    }) + '\n', 'utf8')
+  } catch { }
+}
+
+function frameInfo(args) {
+  try {
+    const f = args[0]?.frame
+    if (!f) return {}
+    return { frame: f.type, turn: f.turn, step: f.step, attempt: f.attemptId }
+  } catch {
+    return {}
+  }
+}
+function markBusy(name, extra) {
   busyUntil = Date.now() + IDLE_GRACE_MS
   lastEvent = name
   if (!busy) {
     busy = true
     writeState()
+    logTransition('idle', 'busy', name, extra || {})
   }
 }
 
@@ -112,6 +133,7 @@ function markIdle(name) {
   if (busy) {
     busy = false
     writeState()
+    logTransition('busy', 'idle', name, {})
   }
 }
 
@@ -142,10 +164,10 @@ function attach(ctxLike, disposers) {
               busyUntil = Date.now() + END_COOLDOWN_MS
               lastEvent = 'assistant/end'
             } else {
-              markBusy(name)
+              markBusy(name, frameInfo(args))
             }
           } else {
-            markBusy(name)
+            markBusy(name, {})
           }
         } catch { /* 自愈 */ }
         if (typeof maybeNext === 'function') {
