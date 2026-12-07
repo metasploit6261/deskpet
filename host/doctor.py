@@ -12,6 +12,7 @@ import sys
 import time
 
 STATE_FILE = os.path.expanduser("~/.dsh/deskpet-state.json")
+STATUS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "daemon-status.json")
 STATE_MAX_AGE = 25.0
 TARGET_NAME = "DeskPet"
 
@@ -71,7 +72,30 @@ def check_daemon() -> bool:
 
 
 async def check_ble() -> bool:
-    print("\n=== ③ 蓝牙广播 ===")
+    print("\n=== ③ 蓝牙链路 ===")
+
+    # 先看守护进程自报的状态——它在连着的时候，板子本来就不会广播，
+    # 此时扫描失败是假警报。
+    status = None
+    if os.path.exists(STATUS_FILE):
+        try:
+            with open(STATUS_FILE, encoding="utf-8") as fp:
+                status = json.load(fp)
+        except Exception:
+            status = None
+
+    if status and status.get("connected"):
+        age = (time.time() * 1000.0 - float(status.get("updatedAtMs", 0))) / 1000.0
+        if age <= 10:
+            line(OK, f"守护进程已连接板子（{age:.1f} 秒前还在推数据）")
+            line("", "    已连接时板子不广播，扫描不到属于正常现象")
+            return True
+        line(WARN, f"守护进程标记已连接，但 {age:.0f} 秒没有推数据了")
+    elif status:
+        line("", f"守护进程报告未连接（{status.get('note')}）")
+    else:
+        line("", "没有 daemon-status.json：守护进程没启动过，或版本较旧")
+
     try:
         from bleak import BleakScanner
     except Exception as exc:
@@ -93,7 +117,7 @@ async def check_ble() -> bool:
             break
 
     if hit:
-        line(OK, f"扫到 {hit.name} ({hit.address})")
+        line(OK, f"扫到 {hit.name} ({hit.address})  —— 板子在广播但没被连接")
         return True
 
     line(BAD, f"扫不到 {TARGET_NAME}（共发现 {len(devices)} 个蓝牙设备）")

@@ -131,6 +131,22 @@ def dsh_signature():
     return sig
 
 
+STATUS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "daemon-status.json")
+
+
+def write_status(connected: bool, note: str = "") -> None:
+    """把链路真实状态写给 doctor.py，避免"扫不到 = 没连上"的误判。"""
+    try:
+        with open(STATUS_FILE, "w", encoding="utf-8") as fp:
+            json.dump({
+                "connected": connected,
+                "note": note,
+                "pid": os.getpid(),
+                "updatedAtMs": int(time.time() * 1000),
+            }, fp, ensure_ascii=False)
+    except Exception:
+        pass
+
 def dsh_plugin_state():
     """读 DeskPet 插件写的状态文件。
 
@@ -240,6 +256,7 @@ async def run_session(args):
 
     def on_disconnect(client):
         log("连接断开")
+        write_status(False, "disconnected")
         disconnected.set()
 
     def on_notify(_char, data: bytearray):
@@ -257,6 +274,7 @@ async def run_session(args):
 
     async with BleakClient(device, disconnected_callback=on_disconnect) as client:
         log(f"已连接（bleak 报告的 MTU={client.mtu_size}，Windows 上这个数字常常不准）")
+        write_status(True, "ble connected")
         await client.start_notify(CHAR_TX_UUID, on_notify)
 
         # 握手自检：发一条 ping，等板子回 ack。能收到 ack 才说明“写”这条路是通的
@@ -395,6 +413,7 @@ async def run_session(args):
             try:
                 await client.write_gatt_char(CHAR_RX_UUID, raw, response=False)
                 print(f"-> {raw.decode():60s}  ({len(raw)} B)", flush=True)
+                write_status(True, "pushing")
             except Exception as e:
                 log(f"发送失败: {e}")
                 break
