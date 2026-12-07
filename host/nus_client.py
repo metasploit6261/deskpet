@@ -264,7 +264,7 @@ async def run_session(args):
         prev_tokens = 0
         last_ok = 0.0
         last_activity = time.time()   # 最近一次有活动的时间
-        prev_sig = None
+        prev_sig = dsh_signature() if args.dsh else None   # 先取一次基线，避免"一启动就算在干活"
         last_dsh_change = 0.0
         warned_no_proxy = False
         while not disconnected.is_set():
