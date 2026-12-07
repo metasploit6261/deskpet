@@ -53,12 +53,32 @@ D:\大肥鱼\deskpet\dsh-plugin\          ← 源码（已安装为 link，改�
 - **自愈**：15 秒收不到任何事件自动判定为空闲
 - 启动时先把状态写成 idle，避免上次异常退出留下 `busy: true`
 
+## 精确的「收工」信号（实测确认）
+
+`agent/assistant-stream` 的载荷结构是：
+
+```js
+{ frame: { type: 'start' | 'chunk' | 'end', attemptId, revision, turn, step }, agent: { ... } }
+```
+
+`frame.type === 'end'` 表示**这一次生成结束**。插件据此在 **2.5 秒后**判定空闲，
+而不是等 15 秒超时：
+
+| 事件 | 处理 |
+|---|---|
+| `frame.type = 'start'` / `'chunk'` | `busy = true` |
+| `frame.type = 'end'` | 2.5 秒冷却后 `busy = false` |
+| 15 秒没有任何事件 | 兜底置空闲 |
+
+冷却时间存在的理由：`end` 之后可能紧接工具调用和下一轮 `start`，
+立刻置空闲会让桌宠在两步之间来回闪。调 `END_COOLDOWN_MS` 可权衡"跟手"与"稳定"。
+
 ## 已知限制
 
 - 实测只有 `agent/assistant-stream` 会到达插件；`turn/end`、`assistant/message` 属于
   session 作用域，插件根 ctx 收不到（事件日志为 0 行）
-- 因此「收工」目前靠 **15 秒宽限期** 兜底，而不是精确的 turn 结束信号
-- 副作用：工具调用的间隙如果超过 15 秒，会短暂显示为站立
+- 所以「整轮结束」仍然推断自「最后一次 end 帧 + 冷却」，不是 turn 级别的精确信号
+- 副作用：工具调用间隙如果超过 2.5 秒，桌宠会短暂站立（看起来像"它在等工具返回"）
 
 要更精确，需要在 `agent.ctx` 或 session 作用域上挂监听——但 `agent/created` 事件
 当前也没有到达插件，所以这一步留待后续版本。

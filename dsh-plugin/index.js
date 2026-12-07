@@ -20,7 +20,8 @@ const STATE_FILE = path.join(HOME_DIR, 'deskpet-state.json')
 const STATE_TMP = STATE_FILE + '.tmp'
 const EVENT_LOG = path.join(HOME_DIR, 'deskpet-events.log')
 
-const IDLE_GRACE_MS = 15000     // 收不到任何事件多久后判定空闲（覆盖工具调用间隙）
+const IDLE_GRACE_MS = 15000     // 兜底：长时间没有任何事件才判空闲
+const END_COOLDOWN_MS = 2500    // 收到 end 帧后等多久再判空闲（留给下一轮 start）
 const EVENT_LOG_MAX = 400       // 事件日志行数上限（只用于排查签名）
 
 // 「开始干活」类事件
@@ -35,7 +36,9 @@ const BUSY_EVENTS = [
 const IDLE_EVENTS = ['turn/end', 'agent/disposed']
 
 // 高频事件不写排查日志，免得把日志刷爆
-const NOISY = new Set(['agent/assistant-stream', 'tool/result'])
+const NOISY = new Set(['tool/result'])
+const STREAM_LOG_LIMIT = 0       // 流式帧不记日志（结构已确认：frame.type = start/chunk/end）
+let streamLogCount = 0
 
 let busy = false
 let busyUntil = 0
@@ -60,7 +63,12 @@ function describe(value, depth = 0) {
 }
 
 function appendEventLog(name, args) {
-  if (NOISY.has(name) || logLines >= EVENT_LOG_MAX) return
+  if (NOISY.has(name) && name !== 'agent/assistant-stream') return
+  if (name === 'agent/assistant-stream') {
+    if (streamLogCount >= STREAM_LOG_LIMIT) return
+    streamLogCount++
+  }
+  if (logLines >= EVENT_LOG_MAX) return
   logLines++
   try {
     fs.appendFileSync(EVENT_LOG, JSON.stringify({
@@ -124,6 +132,16 @@ function attach(ctxLike, disposers) {
             // agent 创建本身不算"干活"
           } else if (IDLE_EVENTS.includes(name)) {
             markIdle(name)
+          } else if (name === 'agent/assistant-stream') {
+            // 流式帧带 type：start/chunk 表示正在生成，end 表示这一次生成结束。
+            // end 之后可能紧跟工具调用或下一轮，所以给 2.5 秒冷却再判空闲。
+            const t = args[0]?.frame?.type
+            if (t === 'end') {
+              busyUntil = Date.now() + END_COOLDOWN_MS
+              lastEvent = 'assistant/end'
+            } else {
+              markBusy(name)
+            }
           } else {
             markBusy(name)
           }
