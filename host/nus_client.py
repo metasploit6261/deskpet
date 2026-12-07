@@ -21,6 +21,7 @@
 import argparse
 import asyncio
 import json
+import os
 import random
 import sys
 import time
@@ -31,7 +32,9 @@ CHAR_RX_UUID = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"  # PC -> 板子
 CHAR_TX_UUID = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"  # 板子 -> PC
 DEVICE_NAME = "DeskPet"
 
-STATES = ["idle", "think", "tool", "done"]
+STATES = ["Content", "Energetic", "Tired", "Sleepy"]
+DSH_BUSY_WINDOW = 12.0   # DSH 文件多久没动就认为它闲下来了
+IDLE_SLEEP_AFTER = 90.0   # 连续多少秒没有任何活动才进入 Sleepy
 
 
 def log(msg: str) -> None:
@@ -79,7 +82,7 @@ async def scan(timeout: float = 8.0):
     for dev, adv in items:
         name = _dev_name(dev, adv)
         rssi = getattr(adv, "rssi", None) if adv else getattr(dev, "rssi", "?")
-        mark = "✔" if _is_target(dev, adv) else " "
+        mark = "[OK]" if _is_target(dev, adv) else "   "
         print(f"   {mark} {name or '(无名)'!r:30s} {dev.address}  rssi={rssi}", flush=True)
         if _is_target(dev, adv):
             found = True
@@ -100,6 +103,32 @@ def fake_payload(step: int) -> dict:
     }
 
 
+def dsh_signature():
+    """DSH 的活动指纹：会话缓存 / 回合计数 / 会话日志的（路径, mtime, 大小）。
+
+    实测 DSH 不是逐字写盘，而是每次工具调用或回合边界才更新，
+    所以只能"指纹变了 → 说明它在干活"，再用时间窗口衰减。
+    """
+    base = os.path.expanduser("~/.dsh")
+    sig = []
+    try:
+        cache_dir = os.path.join(base, "storages", "session_projcache", "sessions")
+        files = [os.path.join(cache_dir, f) for f in os.listdir(cache_dir) if f.endswith(".json")]
+        if files:
+            newest = max(files, key=os.path.getmtime)
+            st = os.stat(newest)
+            sig.append((newest, st.st_mtime, st.st_size))
+    except Exception:
+        pass
+    try:
+        turn = os.path.join(base, ".dshw-turn.json")
+        st = os.stat(turn)
+        sig.append((turn, st.st_mtime, st.st_size))
+    except Exception:
+        pass
+    return sig
+
+
 def real_cpu() -> int:
     try:
         import psutil  # pip install psutil
@@ -117,24 +146,78 @@ def fetch_stats(url: str, timeout: float = 2.0):
         return None
 
 
-async def run(args):
-    from bleak import BleakClient, BleakScanner
+def _ask_blocking(url: str, key: str, model: str, prompt: str) -> None:
+    body = json.dumps({
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "stream": False,          # 流式响应不带 usage，代理统计不到 token
+    }).encode()
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=120) as r:
+        data = r.read()
+    try:
+        usage = json.loads(data).get("usage") or {}
+        log(f"AI 回复完成，用量 {usage.get('total_tokens', '?')} tokens")
+    except Exception:
+        log("AI 回复完成（无法解析用量）")
 
+
+async def run(args):
+    """入口：--scan 单次扫描；否则连一次（或 daemon 模式下永远重连）。"""
     if args.scan:
         await scan()
         return
 
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            await run_session(args)
+            if not args.daemon:
+                return
+            log("会话结束，准备重连…")
+        except KeyboardInterrupt:
+            raise
+        except SystemExit:
+            raise
+        except Exception as e:
+            log(f"会话异常（第 {attempt} 次）：{type(e).__name__}: {e}")
+        if not args.daemon:
+            return
+        await asyncio.sleep(3)
+
+
+async def ask_ai(args):
+    """按键触发的真实请求：必须走代理地址，token 才会被统计进 /stats。"""
+    try:
+        await asyncio.to_thread(_ask_blocking, args.ask_url, args.ask_key,
+                                args.ask_model, args.ask_prompt)
+    except Exception as e:
+        log(f"[!] AI 请求失败: {type(e).__name__}: {e}")
+
+
+async def run_session(args):
+    from bleak import BleakClient, BleakScanner
+
     # 先找设备，优先按名字/服务 UUID；找不到就报错退出
     device = await BleakScanner.find_device_by_filter(_is_target, timeout=15.0)
     if device is None:
-        log(f"没找到 {DEVICE_NAME}，先跑一次 --scan 看看有哪些设备")
+        log(f"没找到 {DEVICE_NAME}")
+        if args.daemon:
+            return          # 交给外层重试
         sys.exit(1)
 
     log(f"找到 {device.name or device.address} ({device.address})，连接中…")
 
     disconnected = asyncio.Event()
     ack_event = asyncio.Event()
+    key_event = asyncio.Event()
+    touch_ts = {"t": 0.0}      # 板子报告"被摸醒"的时间戳
     last_ack = {"text": ""}
+    work_until = 0.0          # 模拟"AI 干活"到什么时候
 
     def on_disconnect(client):
         log("连接断开")
@@ -142,10 +225,16 @@ async def run(args):
 
     def on_notify(_char, data: bytearray):
         text = data.decode("utf-8", "replace")
-        log(f"← 板子: {text}")
+        log(f"<- 板子: {text}")
         if '"ack"' in text:
             last_ack["text"] = text
             ack_event.set()
+        # 板子上的 KEY 键被按下 → 触发一次 AI 请求
+        if '"evt":"key"' in text.replace(" ", ""):
+            key_event.set()
+        # 睡着时被摸了一下 → 立刻当作"有活动"
+        if '"evt":"touch"' in text.replace(" ", ""):
+            touch_ts["t"] = time.time()
 
     async with BleakClient(device, disconnected_callback=on_disconnect) as client:
         log(f"已连接（bleak 报告的 MTU={client.mtu_size}，Windows 上这个数字常常不准）")
@@ -157,16 +246,16 @@ async def run(args):
                 CHAR_RX_UUID, json.dumps({"cmd": "ping"}).encode(), response=True
             )
             await asyncio.wait_for(ack_event.wait(), timeout=3.0)
-            log(f"✔ 握手成功，双向链路正常：{last_ack['text']}")
+            log(f"[OK] 握手成功，双向链路正常：{last_ack['text']}")
         except asyncio.TimeoutError:
-            log("⚠ 3 秒内没收到回执：写入可能被截断（MTU 太小），或固件没响应命令")
+            log("[!] 3 秒内没收到回执：写入可能被截断（MTU 太小），或固件没响应命令")
         except Exception as e:
-            log(f"⚠ 握手失败：{e}")
+            log(f"[!] 握手失败：{e}")
 
         if args.cmd:
             payload = json.dumps({"cmd": args.cmd}).encode()
             await client.write_gatt_char(CHAR_RX_UUID, payload, response=False)
-            log(f"→ 命令: {payload.decode()}")
+            log(f"-> 命令: {payload.decode()}")
             await asyncio.sleep(1.5)
             return
 
@@ -174,7 +263,32 @@ async def run(args):
         prev_errors = 0
         prev_tokens = 0
         last_ok = 0.0
+        last_activity = time.time()   # 最近一次有活动的时间
+        prev_sig = None
+        last_dsh_change = 0.0
+        warned_no_proxy = False
         while not disconnected.is_set():
+            # ---- KEY 键事件：真实请求 或 模拟干活 ----
+            if key_event.is_set():
+                key_event.clear()
+                if args.ask_url:
+                    log("KEY 按下 -> 向 AI 发起真实请求")
+                    asyncio.create_task(ask_ai(args))
+                else:
+                    log("KEY 按下（未配置 --ask-url，不触发请求，只当作用户活动）")
+                    last_activity = time.time()
+
+            if touch_ts["t"] > last_activity:
+                last_activity = touch_ts["t"]
+            # DSH 活动检测：指纹变了就刷新"正在忙"的时间戳
+            if args.dsh:
+                sig = dsh_signature()
+                if sig != prev_sig:
+                    prev_sig = sig
+                    last_dsh_change = time.time()
+            working = time.time() < work_until or (
+                args.dsh and (time.time() - last_dsh_change) < DSH_BUSY_WINDOW)
+
             if args.proxy:
                 st = fetch_stats(args.proxy_url)
                 cpu = real_cpu()
@@ -182,22 +296,39 @@ async def run(args):
                     cpu = 0
                 now = time.time()
                 if st is None:
-                    data = {"v": 1, "t": 0, "l": -1, "c": cpu, "s": "Anxious"}
-                    print("⚠ 连不上代理，检查 ai_proxy.py 是否在跑", flush=True)
-                else:
-                    # 情绪词表见 docs/team-plan.md 2.7：映射只在这里做一次
-                    if st.get("in_flight", 0) > 0:
+                    # 代理没开：退回假 token，但情绪仍然按真实规则算
+                    # （之前这里是轮换四种状态，导致"空闲 90 秒才睡"的规则根本不生效）
+                    if not warned_no_proxy:
+                        log("[!] 连不上代理，先用假 token 跑着（要真 token 请启动 start_proxy.bat）")
+                        warned_no_proxy = True
+                    if working:
                         mood = "Energetic"
-                    elif st.get("errors", 0) > prev_errors:
-                        mood = "Anxious"
-                    elif now - last_ok < 3.0:
-                        mood = "Content"
+                    elif now - last_activity > IDLE_SLEEP_AFTER:
+                        mood = "Sleepy"
                     elif cpu > 70:
                         mood = "Tired"
                     else:
-                        mood = "Sleepy"
+                        mood = "Content"
+                    data = {"v": 1, "t": 12000 + step * 137, "l": 200000,
+                            "c": cpu, "s": mood}
+                else:
+                    warned_no_proxy = False
+                    # 情绪词表见 docs/team-plan.md 2.7：映射只在这里做一次
+                    if working or st.get("in_flight", 0) > 0:
+                        mood = "Energetic"          # 干活
+                    elif st.get("errors", 0) > prev_errors:
+                        mood = "Anxious"            # 出错
+                    elif now - last_ok < 3.0:
+                        mood = "Content"            # 刚干完活，得意一下
+                    elif now - last_activity > IDLE_SLEEP_AFTER:
+                        mood = "Sleepy"             # 长时间没人理才睡
+                    elif cpu > 70:
+                        mood = "Tired"              # 机器忙，它也累
+                    else:
+                        mood = "Content"            # 常态：站着
                     if st.get("total_tokens", 0) > prev_tokens:
                         last_ok = now
+                        last_activity = now
                         prev_tokens = st.get("total_tokens", 0)
                     prev_errors = st.get("errors", 0)
                     data = {
@@ -208,15 +339,27 @@ async def run(args):
                         "s": mood,
                     }
             else:
-                data = fake_payload(step)
+                # 不带 --proxy 的纯假数据模式：情绪也按同一套规则算
+                cpu = 0
                 if args.real:
                     c = real_cpu()
                     if c >= 0:
-                        data["c"] = c
+                        cpu = c
+                now = time.time()
+                if working:
+                    mood = "Energetic"
+                elif now - last_activity > IDLE_SLEEP_AFTER:
+                    mood = "Sleepy"
+                elif cpu > 70:
+                    mood = "Tired"
+                else:
+                    mood = "Content"
+                data = {"v": 1, "t": 12000 + step * 137, "l": 200000,
+                        "c": cpu, "s": mood}
             raw = json.dumps(data, separators=(",", ":")).encode()
             try:
                 await client.write_gatt_char(CHAR_RX_UUID, raw, response=False)
-                print(f"→ {raw.decode():60s}  ({len(raw)} B)", flush=True)
+                print(f"-> {raw.decode():60s}  ({len(raw)} B)", flush=True)
             except Exception as e:
                 log(f"发送失败: {e}")
                 break
@@ -232,6 +375,13 @@ def main():
                    help="从 ai_proxy.py 读真实 token 用量（先启动代理）")
     p.add_argument("--proxy-url", default="http://127.0.0.1:8787/stats")
     p.add_argument("--cmd", choices=["pause", "resume", "sleep"], help="发一条控制命令")
+    p.add_argument("--ask-url", default="",
+                   help="KEY 键触发时请求的地址，例如 http://127.0.0.1:8787/v1/chat/completions")
+    p.add_argument("--ask-key", default=os.environ.get("ASK_API_KEY", ""), help="AI 服务的 API key")
+    p.add_argument("--ask-model", default="deepseek-chat", help="模型名")
+    p.add_argument("--ask-prompt", default="用一句话说明你现在在做什么。", help="按键时发送的提示词")
+    p.add_argument("--dsh", action="store_true", help="监视 DSH 桌面端，AI 干活时让桌宠敲键盘")
+    p.add_argument("--daemon", action="store_true", help="守护模式：断线自动重连，适合开机自启")
     args = p.parse_args()
 
     try:
@@ -245,6 +395,13 @@ def main():
     except KeyboardInterrupt:
         log("已停止")
 
+
+# 控制台可能是 GBK，遇到 ✔ ⚠ 这类符号会抛 UnicodeEncodeError，先把输出通道放宽
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 if __name__ == "__main__":
     main()

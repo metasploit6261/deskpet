@@ -25,3 +25,9 @@ desktop.ini
 # firmware/lib/ 是故意保留入库的（TFT_eSPI / TouchLib / OneButton，36 MB）。
 # 原因：它从 vendor 复制而来，而 vendor 不入库；
 # 如果 lib 也不入库，别人 clone 下来就编不过。
+
+# 本机运行产物
+host/*.log
+host/*.err
+host/_*
+scripts/_*

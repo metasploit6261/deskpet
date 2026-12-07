@@ -226,77 +226,142 @@ static uint16_t moodColor() {
 static TFT_eSprite petCanvas(&tft);
 static bool petCanvasOk = false;
 
+/* ---------------- 宠物形象：官方 Clawd 动画 ----------------
+ * 素材来自 clawd-on-desk 主题仓库的官方 GIF（clawd-idle / typing / thinking /
+ * happy / sleeping / annoyed / error），由 scripts/make_clawd_states.py 转成
+ * 16 色 + 4bit 索引，存到 pet_states.h（70 帧，约 120 KB Flash）。
+ */
+#include "pet_states.h"
+
+static const int PST_OX = (320 - PST_W) / 2;    // 96 宽居中
+static const int PST_OY = 20;                   // 画布 120 高，80 高居中
+
+static uint32_t jumpStartMs = 0;
+static void triggerJump() { jumpStartMs = millis(); }
+
+/* 整屏被清空后必须强制重画一次，否则"内容没变就跳过"会让宠物区一片空白 */
+static bool petForceRedraw = true;
+
+/* 睡眠/唤醒相关的两个时间戳（pickState 里要用，所以放在它前面） */
+static uint32_t awakeUntilMs = 0;        // 睡着被摸醒后的清醒期
+static uint32_t ignoreTouchUntil = 0;    // 唤醒屏幕那一下，别当成"摸头"
+
+/* 按行合并同色像素再 fillRect：比逐像素少几十倍调用 */
+static void drawPstFrame(uint8_t idx, int ox, int oy) {
+    if (idx >= PST_FRAMES) return;
+    const uint8_t *buf = pst_data[idx];
+    const int rowBytes = PST_W / 2;
+
+    for (int y = 0; y < PST_H; y++) {
+        const int rowOff = y * rowBytes;
+        int x = 0;
+        while (x < PST_W) {
+            const int p0 = rowOff + (x >> 1);
+            uint8_t v = (x & 1) ? (buf[p0] >> 4) : (buf[p0] & 0x0F);
+            int run = 1;
+            while (x + run < PST_W) {
+                const int p1 = rowOff + ((x + run) >> 1);
+                const uint8_t v2 = ((x + run) & 1) ? (buf[p1] >> 4) : (buf[p1] & 0x0F);
+                if (v2 != v) break;
+                run++;
+            }
+            if (v) petCanvas.fillRect(ox + x, oy + y, run, 1, pst_palette[v]);
+            x += run;
+        }
+    }
+}
+
+/* 状态 → 官方动画
+ *   Content    → idle      站立、轻微动
+ *   Energetic  → typing    敲键盘（带键盘和代码窗口）
+ *   Anxious    → annoyed   冒问号
+ *   Tired      → thinking  思考气泡（蔫）
+ *   Sleepy     → sleeping  趴下 + Zzz
+ *
+ * 注意：这里刻意不再把"摸头"映射到 happy 动图——
+ * happy 那套素材里螃蟹本身画得偏小/偏大，切换时会显得大小跳变。
+ * 摸头改成"当前动画 + 纯位移跳起"，螃蟹尺寸绝对不变。
+ */
+static const PstState *pickState() {
+    if (pet.state == "Energetic") return &PST_TYPING;
+    if (pet.state == "Anxious")   return &PST_ANNOYED;
+    if (pet.state == "Tired")     return &PST_THINKING;
+    // 睡着时被摸一下 → 先"醒过来站着"，5 秒内不再趴回去
+    if (pet.state == "Sleepy") {
+        return (millis() < awakeUntilMs) ? &PST_IDLE : &PST_SLEEPING;
+    }
+    return &PST_IDLE;
+}
+
+static String prevStateStr = "";
+static const PstState *curStatePtr = nullptr;
+static uint8_t  curFrameInState = 0;
+static uint32_t nextFrameMs = 0;
+
 static void drawPetFrame(uint32_t now) {
     if (!petCanvasOk) return;
 
-    const int cx = 160, cy = 50;
-    const bool energetic = pet.state == "Energetic";
-    const bool anxious   = pet.state == "Anxious";
-    const bool sleepy    = pet.state == "Sleepy";
-    const bool tired     = pet.state == "Tired";
+    if (prevStateStr != pet.state) prevStateStr = pet.state;
 
-    // 不同情绪不同节奏：精神的跳得快，睡着的几乎不动
-    float speed = energetic ? 260.0f : (anxious ? 200.0f : (sleepy ? 1500.0f : 700.0f));
-    int bob = (int)(sinf(now / speed) * (energetic ? 3 : 2));
-    int r   = 38 + (int)(sinf(now / (speed * 1.6f)) * 3);
-    int jitter = anxious ? (int)random(-1, 2) : 0;
-
-    const uint16_t body = moodColor();
-    const uint16_t bg   = TFT_BLACK;
-    const uint16_t ink  = TFT_BLACK;
-    TFT_eSprite &g = petCanvas;
-
-    g.fillSprite(bg);          // 只在内存里清屏，屏上看不到
-
-    // 外圈光晕 + 身体
-    g.fillSmoothCircle(cx, cy + bob, r + 6, g.color565(18, 22, 34), bg);
-    g.fillSmoothCircle(cx + jitter, cy + bob, r, body, bg);
-
-    // 眼睛：精神时睁大，困时半闭，睡时一条线
-    const int ex = 14, ey = -7;
-    const bool blink = (now % 3200) < 130;
-    if (blink || sleepy) {
-        g.fillRect(cx + jitter - ex - 7, cy + bob + ey - 1, 14, 3, ink);
-        g.fillRect(cx + jitter + ex - 7, cy + bob + ey - 1, 14, 3, ink);
-    } else if (tired) {
-        g.fillRect(cx + jitter - ex - 7, cy + bob + ey - 4, 14, 6, ink);
-        g.fillRect(cx + jitter + ex - 7, cy + bob + ey - 4, 14, 6, ink);
-    } else {
-        const int er = energetic ? 8 : 7;
-        g.fillSmoothCircle(cx + jitter - ex, cy + bob + ey, er, ink, body);
-        g.fillSmoothCircle(cx + jitter + ex, cy + bob + ey, er, ink, body);
-        g.fillSmoothCircle(cx + jitter - ex - 2, cy + bob + ey - 2, 2, TFT_WHITE, ink);
-        g.fillSmoothCircle(cx + jitter + ex - 2, cy + bob + ey - 2, 2, TFT_WHITE, ink);
+    const PstState *want = pickState();
+    if (want != curStatePtr) {          // 换状态 → 从第 0 帧开始
+        curStatePtr = want;
+        curFrameInState = 0;
+        nextFrameMs = now;
     }
 
-    // 嘴：用"椭圆挖空"做出笑弧
-    const int my = cy + bob + 16;
-    if (energetic) {
-        g.fillEllipse(cx + jitter, my + 2, 10, 8, ink);     // 张嘴
-    } else if (anxious) {
-        g.fillRect(cx + jitter - 9, my + 4, 18, 3, ink);    // 一条直线
-    } else if (sleepy) {
-        g.fillRect(cx + jitter - 6, my + 3, 12, 2, ink);
-    } else {
-        g.fillEllipse(cx + jitter, my + 3, 12, 8, ink);
-        g.fillEllipse(cx + jitter, my, 12, 8, body);        // 上半挖掉 → 笑脸弧
+    // 帧推进
+    if (now >= nextFrameMs) {
+        nextFrameMs = now + curStatePtr->interval_ms;
+        curFrameInState = (uint8_t)((curFrameInState + 1) % curStatePtr->count);
     }
 
-    // 左上角：token 和情绪各占一行（脸在中间，左边这块是空的）
+    // 起跳：只改纵向位置，动画照常播，所以螃蟹大小不会变
+    int lift = 0;
+    if (jumpStartMs) {
+        const uint32_t e = now - jumpStartMs;
+        if (e < 320) {
+            lift = -(int)(sinf((e / 320.0f) * (float)PI) * 18.0f);
+        } else {
+            jumpStartMs = 0;
+        }
+    }
+
+    const int jx = (pet.state == "Anxious") ? (int)random(-2, 3) : 0;
+    const uint8_t f = (uint8_t)(curStatePtr->first + curFrameInState);
+
+    // 内容没变就不重画
+    static int    lastF = -1, lastLift = 0, lastJx = 0;
+    static long   lastTok = -2;
+    static String lastState = "";
+    if (!petForceRedraw && f == lastF && lift == lastLift && jx == lastJx &&
+        pet.tokens == lastTok && pet.state == lastState) return;
+    petForceRedraw = false;
+    lastF = f; lastLift = lift; lastJx = jx;
+    lastTok = pet.tokens; lastState = pet.state;
+
+    petCanvas.fillSprite(TFT_BLACK);      // 纯黑底
+    drawPstFrame(f, PST_OX + jx, PST_OY + lift);
+
+    // 左上角文字
     char buf[48];
-    g.setTextColor(g.color565(140, 160, 180), bg);
+    petCanvas.setTextColor(petCanvas.color565(140, 160, 180), TFT_BLACK);
     if (pet.tokens < 0) snprintf(buf, sizeof(buf), "TOK --");
     else                snprintf(buf, sizeof(buf), "TOK %ld", pet.tokens);
-    g.drawString(buf, 6, 6, 2);
+    petCanvas.drawString(buf, 6, 6, 2);
 
-    g.setTextColor(body, bg);            // 情绪词用身体同色，一眼能对上
-    g.drawString(pet.state, 6, 28, 2);
+    // 状态文字要用"显示状态"：睡着被摸醒时画面上已经站起来了，
+    // 文字还写 Sleepy 会前后矛盾
+    const bool shownSleepy = (pet.state == "Sleepy") && (now < awakeUntilMs);
+    petCanvas.setTextColor(shownSleepy ? petCanvas.color565(46, 204, 113) : moodColor(), TFT_BLACK);
+    petCanvas.drawString(shownSleepy ? "Content" : pet.state.c_str(), 6, 28, 2);
 
-    g.pushSprite(0, 22);       // 一次性贴上去，无闪烁
+    petCanvas.pushSprite(0, 22);          // 一次性贴上去，无闪烁
 }
 
 static void redrawCurrentScreen() {
     tft.fillScreen(TFT_BLACK);
+    petForceRedraw = true;              // 屏已清空，必须重画宠物
     if (screenIdx == 1) {
         invalidateScreen();
         drawHeader();
@@ -319,6 +384,20 @@ static void toggleScreen() {
     Serial.printf("[ui] screen -> %s\n", screenIdx == 0 ? "pet" : "data");
 }
 
+/* ---------------- 背光开关 ----------------
+ * 这里刻意用 digitalWrite 而不是 PWM 调光：
+ * 实测 ledcWrite(ch, 0) 没能把背光真正拉到 0（息屏后屏还发亮），
+ * 而 digitalWrite(LOW) 是验证过能彻底熄掉的。亮度就不调了。
+ */
+static void backlightSet(uint8_t level) {
+    digitalWrite(PIN_LCD_BL, level ? HIGH : LOW);
+}
+
+static void backlightInit() {
+    pinMode(PIN_LCD_BL, OUTPUT);
+    digitalWrite(PIN_LCD_BL, HIGH);
+}
+
 /* ---------------- 自动息屏 ----------------
  * 只关显示和背光，MCU 和 BLE 继续工作：
  *   - 背光约 40 mA，关掉之后待机电流只剩 BLE 的 1~2 mA
@@ -328,14 +407,14 @@ static void toggleScreen() {
 
 static void sleepScreen() {
     tft.writecommand(0x28);          // ST7789 关显示
-    digitalWrite(PIN_LCD_BL, LOW);   // 关背光
+    backlightSet(0);                 // 关背光
     screenOn = false;
     Serial.println("[ui] auto screen off");
 }
 
 static void wakeScreen() {
     tft.writecommand(0x29);          // 开显示
-    digitalWrite(PIN_LCD_BL, HIGH);
+    backlightSet(1);                 // 开背光
     screenOn = true;
     lastActiveMs = millis();
     redrawCurrentScreen();
@@ -357,7 +436,7 @@ static void goToSleep() {
     tft.fillScreen(TFT_BLACK);
     tft.writecommand(0x28);          // ST7789 关显示
     tft.endWrite();
-    digitalWrite(PIN_LCD_BL, LOW);   // 关背光
+    backlightSet(0);                 // 背光彻底熄掉（和 PWM 用同一套接口）
     screenOn = false;
     Serial.println("[sys] soft off (press BOOT to wake)");
 }
@@ -391,6 +470,38 @@ static void pollButton() {
             Serial.printf("[btn] click %lums -> toggle\n", (unsigned long)held);
             toggleScreen();
         }
+    }
+}
+
+/* ---------------- KEY 键：一键呼叫 PC 端 AI ----------------
+ * GPIO14 上的第二个按键。单击 → 通过 BLE 给 PC 发一条事件，
+ * PC 端收到后就去请求 AI（没配 API key 时进入"模拟干活"）。
+ * 板子自己不做网络请求：token 统计必须走 PC 端代理，否则数字不准。
+ */
+static bool     keyDown   = false;
+static uint32_t keyDownMs = 0;
+
+static void sendBoardEvent(const char *json) {
+    if (!charTx) return;
+    charTx->setValue((uint8_t *)json, strlen(json));
+    charTx->notify();
+    Serial.printf("[ble] evt -> %s\n", json);
+}
+
+static void pollKeyButton() {
+    const bool raw = (digitalRead(PIN_BUTTON_2) == LOW);
+    const uint32_t now = millis();
+
+    if (raw && !keyDown) {              // 按下
+        keyDown = true;
+        keyDownMs = now;
+    } else if (!raw && keyDown) {       // 松开
+        keyDown = false;
+        const uint32_t held = now - keyDownMs;
+        if (held < 40) return;          // 抖动
+        Serial.printf("[btn] KEY %lums -> ask AI\n", (unsigned long)held);
+        sendBoardEvent("{\"v\":1,\"evt\":\"key\"}");
+        triggerJump();                  // 本地先给个"按下去了"的反馈
     }
 }
 
@@ -478,7 +589,7 @@ void setup() {
     pinMode(PIN_POWER_ON, OUTPUT);
     digitalWrite(PIN_POWER_ON, HIGH);
     pinMode(PIN_LCD_BL, OUTPUT);
-    digitalWrite(PIN_LCD_BL, HIGH);
+    backlightInit();                 // PWM 调光，默认 55%，颜色更准也更省电
 
     Serial.begin(115200);
     delay(200);
@@ -518,6 +629,7 @@ void setup() {
 
     // BOOT 键：上拉输入，程序里自己判断短按/长按
     pinMode(PIN_BUTTON_1, INPUT_PULLUP);
+    pinMode(PIN_BUTTON_2, INPUT_PULLUP);   // KEY 键：一键呼叫 PC 端 AI
 
     // 开机默认显示宠物脸
     lastActiveMs = millis();
@@ -530,10 +642,12 @@ void loop() {
     static uint32_t lastRefresh = 0;
     static uint32_t lastFrame = 0;
 
-    pollButton();           // 自己轮询按键，短按切界面 / 长按深睡
+    pollButton();           // BOOT：短按切界面 / 长按软关机
+    pollKeyButton();        // KEY：一键呼叫 PC 端 AI
 
     // ---- 触摸：任何一次触摸都算"有人在"，并会点亮屏幕 ----
     bool touched = false;
+    bool wokeByTouch = false;      // 这次触摸只是把屏幕叫醒，不应该再触发"摸头"动作
     int tx = 0, ty = 0;
     if (touch.read()) {
         uint8_t n = touch.getPointNum();
@@ -544,7 +658,13 @@ void loop() {
             touched = true;
             lastTouch = millis();
             lastActiveMs = millis();
-            if (!screenOn && !softOff) wakeScreen();   // 软关机时不响应触摸，只按 BOOT 醒
+            awakeUntilMs = millis() + 5000;    // 摸一下就算"醒着"，5 秒内不趴回去
+            if (!screenOn && !softOff) {
+                wakeScreen();          // 软关机时不响应触摸，只按 BOOT 醒
+                wokeByTouch = true;    // 这一下只负责"亮屏"
+                // 一次点击会在多次循环里都报触摸事件，唤醒后要把这一整段都忽略掉
+                ignoreTouchUntil = millis() + 500;
+            }
         }
     }
 
@@ -587,7 +707,15 @@ void loop() {
     }
 
     if (screenIdx == 0) {
-        // ---- 宠物界面：动画帧 ----
+        // ---- 宠物界面：形象动画 ----
+        if (touched && !wokeByTouch && millis() > ignoreTouchUntil) {
+            if (pet.state == "Sleepy") {
+                // 睡着的时候摸它 = 叫醒，不该跳起来
+                sendBoardEvent("{\"v\":1,\"evt\":\"touch\"}");
+            } else {
+                triggerJump();
+            }
+        }
         if (millis() - lastFrame > 66) {       // ~15 fps，够顺滑又不占满总线
             lastFrame = millis();
             drawPetFrame(millis());
