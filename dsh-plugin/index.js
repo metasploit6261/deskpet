@@ -45,6 +45,7 @@ let busyUntil = 0
 let lastEvent = ''
 let logLines = 0
 let lastWriteAt = 0
+let sawExplicitStatus = false   // 收到过 agent/status 后，流式帧只作兜底
 
 function describe(value, depth = 0) {
   if (value === null) return 'null'
@@ -117,8 +118,8 @@ function frameInfo(args) {
     return {}
   }
 }
-function markBusy(name, extra) {
-  busyUntil = Date.now() + IDLE_GRACE_MS
+function markBusy(name, extra, ttl) {
+  busyUntil = Date.now() + (ttl || IDLE_GRACE_MS)
   lastEvent = name
   if (!busy) {
     busy = true
@@ -147,7 +148,19 @@ function attach(ctxLike, disposers) {
         const maybeNext = args[args.length - 1]
         try {
           appendEventLog(name, args)
-          if (name === 'agent/created') {
+          if (name === 'agent/status') {
+            // 最权威的信号：status = running | idle
+            const st = args[0]?.status
+            sawExplicitStatus = true
+            if (st === 'running') {
+              // 何时收工由后续 idle 事件决定，所以给很长的保活时间，不靠超时
+              markBusy('agent/status:running', {}, 10 * 60 * 1000)
+            } else if (st === 'idle') {
+              markIdle('agent/status:idle')
+            } else if (st) {
+              markBusy('agent/status:' + st, {}, 10 * 60 * 1000)
+            }
+          } else if (name === 'agent/created') {
             // 顺带把监听挂到该 agent 自己的 ctx 上，覆盖 session 作用域的事件
             try {
               const agent = args.find(a => a && typeof a === 'object' && a.ctx)
@@ -157,12 +170,13 @@ function attach(ctxLike, disposers) {
           } else if (IDLE_EVENTS.includes(name)) {
             markIdle(name)
           } else if (name === 'agent/assistant-stream') {
-            // 流式帧带 type：start/chunk 表示正在生成，end 表示这一次生成结束。
-            // end 之后可能紧跟工具调用或下一轮，所以给 2.5 秒冷却再判空闲。
+            // 兜底：只有在从未收到 agent/status 的版本上才用流式帧推断
             const t = args[0]?.frame?.type
             if (t === 'end') {
-              busyUntil = Date.now() + END_COOLDOWN_MS
-              lastEvent = 'assistant/end'
+              if (!sawExplicitStatus) {
+                busyUntil = Date.now() + END_COOLDOWN_MS
+                lastEvent = 'assistant/end'
+              }
             } else {
               markBusy(name, frameInfo(args))
             }
