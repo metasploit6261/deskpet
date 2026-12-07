@@ -33,7 +33,7 @@ CHAR_TX_UUID = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"  # 板子 -> PC
 DEVICE_NAME = "DeskPet"
 
 STATES = ["Content", "Energetic", "Tired", "Sleepy"]
-DSH_BUSY_WINDOW = 12.0   # DSH 文件多久没动就认为它闲下来了
+DSH_BUSY_WINDOW = 10.0   # DSH 文件多久没动就认为它闲下来了
 IDLE_SLEEP_AFTER = 90.0   # 连续多少秒没有任何活动才进入 Sleepy
 
 
@@ -266,6 +266,7 @@ async def run_session(args):
         last_activity = time.time()   # 最近一次有活动的时间
         prev_sig = dsh_signature() if args.dsh else None   # 先取一次基线，避免"一启动就算在干活"
         last_dsh_change = 0.0
+        was_working = False
         warned_no_proxy = False
         while not disconnected.is_set():
             # ---- KEY 键事件：真实请求 或 模拟干活 ----
@@ -288,6 +289,15 @@ async def run_session(args):
                     last_dsh_change = time.time()
             working = time.time() < work_until or (
                 args.dsh and (time.time() - last_dsh_change) < DSH_BUSY_WINDOW)
+
+            # 关键：正在干活时也算"有活动"，否则窗口一过就会直接掉进 Sleepy
+            if working:
+                last_activity = time.time()
+
+            # 忙/闲切换时打一行日志，方便对着板子核对时序
+            if working != was_working:
+                was_working = working
+                log("DSH 状态 -> " + ("干活中" if working else "空闲"))
 
             if args.proxy:
                 st = fetch_stats(args.proxy_url)
