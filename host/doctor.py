@@ -71,11 +71,23 @@ def check_daemon() -> bool:
     return False
 
 
-async def check_ble() -> bool:
+def daemon_running() -> bool:
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
+             "Select-Object -ExpandProperty CommandLine"],
+            capture_output=True, text=True, timeout=15,
+        ).stdout
+        return any("nus_client.py" in ln for ln in out.splitlines())
+    except Exception:
+        return False
+
+
+async def check_ble():
+    """返回 True=链路正常 / False=确实断了 / None=无法判断（旧版守护进程）"""
     print("\n=== ③ 蓝牙链路 ===")
 
-    # 先看守护进程自报的状态——它在连着的时候，板子本来就不会广播，
-    # 此时扫描失败是假警报。
     status = None
     if os.path.exists(STATUS_FILE):
         try:
@@ -88,13 +100,18 @@ async def check_ble() -> bool:
         age = (time.time() * 1000.0 - float(status.get("updatedAtMs", 0))) / 1000.0
         if age <= 10:
             line(OK, f"守护进程已连接板子（{age:.1f} 秒前还在推数据）")
-            line("", "    已连接时板子不广播，扫描不到属于正常现象")
+            line("", "    已连接时板子按 BLE 规范停止广播，扫描不到属于正常现象")
             return True
-        line(WARN, f"守护进程标记已连接，但 {age:.0f} 秒没有推数据了")
+        line(WARN, f"守护进程标记已连接，但 {age:.0f} 秒没推数据了")
     elif status:
         line("", f"守护进程报告未连接（{status.get('note')}）")
+    elif daemon_running():
+        line(WARN, "守护进程在跑，但没写 daemon-status.json（旧版）")
+        line("", "    → 无法判断蓝牙是否已连接；重启守护进程即可获得准确结果")
+        line("", "    → 注意：已连接时扫描不到板子属于正常现象，不能据此判定故障")
+        return None
     else:
-        line("", "没有 daemon-status.json：守护进程没启动过，或版本较旧")
+        line("", "没有 daemon-status.json：守护进程没启动过")
 
     try:
         from bleak import BleakScanner
@@ -128,13 +145,16 @@ async def check_ble() -> bool:
 
 def summary(results: list) -> None:
     print("\n=== 结论 ===")
-    names = ["插件", "守护进程", "蓝牙广播"]
+    names = ["插件", "守护进程", "蓝牙链路"]
+    labels = {True: "正常", False: "异常", None: "无法判断（请重启守护进程）"}
     for name, ok in zip(names, results):
-        print(f"  {name}: {'正常' if ok else '异常'}")
-    if all(results):
+        print(f"  {name}: {labels[ok]}")
+    if all(r is True for r in results):
         print("\n三环全通。现在让 AI 干活，板子应切到敲键盘。")
-    else:
+    elif any(r is False for r in results):
         print("\n按上面 [!!] 的提示逐条处理，再重新体检。")
+    else:
+        print("\n没有确认的故障，但有环节无法判断。重启守护进程后再跑一次。")
 
 
 def main() -> None:
@@ -147,7 +167,7 @@ def main() -> None:
         asyncio.run(check_ble()),
     ]
     summary(results)
-    sys.exit(0 if all(results) else 1)
+    sys.exit(0 if all(r is True for r in results) else 1)
 
 
 if __name__ == "__main__":

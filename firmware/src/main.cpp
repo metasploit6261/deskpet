@@ -601,7 +601,8 @@ void setup() {
 
     Serial.begin(115200);
     delay(200);
-    Serial.println("\n=== desk pet v0.6 (autooff 45s) ===");
+    Serial.printf("\n=== desk pet built %s %s (autooff %lus) ===\n",
+                  __DATE__, __TIME__, (unsigned long)(AUTO_OFF_MS / 1000));
     Serial.printf("[sys] 唤醒原因=%d  boot=%d\n",
                   (int)esp_sleep_get_wakeup_cause(), bootCount);
     bootCount++;
