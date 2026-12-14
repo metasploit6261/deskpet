@@ -226,6 +226,22 @@ static void drawGlyph(TFT_eSPI *g, int x, int y, const uint8_t *glyph, uint16_t 
     }
 }
 
+/* 5x5 爱心点阵（摸头时冒出来的小爱心） */
+static const uint8_t HEART_5[5] = {0b01010, 0b11111, 0b11111, 0b01110, 0b00100};
+
+static void drawHeart(TFT_eSPI *g, int x, int y, uint16_t color) {
+    for (int row = 0; row < 5; row++) {
+        const uint8_t bits = HEART_5[row];
+        int col = 0;
+        while (col < 5) {
+            const bool on = (bits >> (4 - col)) & 1;
+            int run = 1;
+            while (col + run < 5 && (((bits >> (4 - (col + run))) & 1) == (on ? 1u : 0u))) run++;
+            if (on) g->fillRect(x + col, y + row, run, 1, color);
+            col += run;
+        }
+    }
+}
 /* 把 token 数字 + 单位字形画到指定画布上 */
 static void drawTokenValue(TFT_eSPI *g, int x, int y, uint16_t color, int unit, const char *buf) {
     g->drawString(buf, x, y, 2);
@@ -316,6 +332,41 @@ static const int PST_OX = (320 - PST_W) / 2;    // 96 宽居中
 static const int PST_OY = 20;                   // 画布 120 高，80 高居中
 
 static uint32_t jumpStartMs = 0;
+
+/* 连续抚摸：最多同时飘 3 颗爱心，每颗独立计时与横向偏移 */
+static const uint8_t HEART_SLOTS = 3;
+static uint32_t heartStart[HEART_SLOTS] = {0, 0, 0};
+static int8_t   heartDx[HEART_SLOTS] = {0, 0, 0};
+static uint8_t  heartNext = 0;
+
+static void spawnHeart() {
+    heartStart[heartNext] = millis();
+    heartDx[heartNext] = (int8_t)random(-22, 23);
+    heartNext = (uint8_t)((heartNext + 1) % HEART_SLOTS);
+}
+
+/* 有没有爱心正在飘（决定是否需要持续重绘） */
+static bool heartsAlive(uint32_t now) {
+    for (uint8_t i = 0; i < HEART_SLOTS; i++) {
+        if (heartStart[i] && (now - heartStart[i]) < 800) return true;
+    }
+    return false;
+}
+
+static void drawHearts(TFT_eSPI *g, uint32_t now, int ox, int oy) {
+    const uint16_t pink = g == (TFT_eSPI *)&petCanvas
+                          ? petCanvas.color565(255, 120, 160)
+                          : tft.color565(255, 120, 160);
+    for (uint8_t i = 0; i < HEART_SLOTS; i++) {
+        if (!heartStart[i]) continue;
+        const uint32_t e = now - heartStart[i];
+        if (e >= 800) { heartStart[i] = 0; continue; }
+        const int y = oy - 10 - (int)(e / 40);       // 缓缓上浮
+        const int x = ox + 34 + heartDx[i];
+        if (y < 0 || x < 0 || x > 312) continue;
+        drawHeart(g, x, y, pink);
+    }
+}
 static void triggerJump() { jumpStartMs = millis(); }
 
 /* 整屏被清空后必须强制重画一次，否则"内容没变就跳过"会让宠物区一片空白 */
@@ -400,10 +451,17 @@ static void drawPetFrame(uint32_t now) {
 
     // 起跳：只改纵向位置，动画照常播，所以螃蟹大小不会变
     int lift = 0;
+    // 起跳三段：预压(90ms，向下压) → 腾空(300ms，抛物线上抛 22px) → 落地缓冲(140ms，向下沉)
+    // 只有位移，不换帧：这样尺寸绝对不变，也不受调色板影响
     if (jumpStartMs) {
         const uint32_t e = now - jumpStartMs;
-        if (e < 320) {
-            lift = -(int)(sinf((e / 320.0f) * (float)PI) * 18.0f);
+        if (e < 90) {
+            lift = 4;                                  // 预压：蹲一下，蓄力
+        } else if (e < 390) {
+            const float t = (e - 90) / 300.0f;
+            lift = -(int)(sinf(t * (float)PI) * 22.0f); // 腾空
+        } else if (e < 530) {
+            lift = 3;                                  // 落地缓冲：压一下再回位
         } else {
             jumpStartMs = 0;
         }
@@ -424,7 +482,8 @@ static void drawPetFrame(uint32_t now) {
     static long   lastTok = -2;
     static String lastState = "";
     if (!petForceRedraw && f == lastF && lift == lastLift && jx == lastJx &&
-        nx == lastNx && pet.tokens == lastTok && pet.state == lastState) return;
+        nx == lastNx && pet.tokens == lastTok && pet.state == lastState &&
+        !heartsAlive(now)) return;
     petForceRedraw = false;
     lastF = f; lastLift = lift; lastJx = jx; lastNx = nx;
     lastTok = pet.tokens; lastState = pet.state;
@@ -479,6 +538,8 @@ static void drawPetFrame(uint32_t now) {
     const bool shownSleepy = (pet.state == "Sleepy") && (now < awakeUntilMs);
     petCanvas.setTextColor(shownSleepy ? petCanvas.color565(46, 204, 113) : moodColor(), TFT_BLACK);
     petCanvas.drawString(shownSleepy ? "Content" : pet.state.c_str(), 6, 28, 2);
+
+    drawHearts(&petCanvas, now, PST_OX + jx + nx, PST_OY + lift);
 
     petCanvas.pushSprite(0, 22);          // 一次性贴上去，无闪烁
 }
@@ -877,6 +938,7 @@ void loop() {
             } else if (pet.state == "Content" || pet.state.length() == 0) {
                 // 只有"站着"的时候摸它才跳；干活/焦虑/累的时候不打断它
                 triggerJump();
+                spawnHeart();              // 连着摸会一颗接一颗冒爱心
             } else {
                 // 其它状态：只给一个很轻的反馈——左右抖一下，动画照常播
                 noticeUntilMs = millis() + 300;
