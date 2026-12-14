@@ -53,6 +53,8 @@ stats = {
     "errors": 0,
     "in_flight": 0,
     "last_model": "-",
+    "cost_cny": 0.0,          # 逐次累加，避免"用最近一次的模型价格重算全部历史"
+    "by_model": {},           # model -> {prompt, completion, cost}
     "last_error": "",
     "session_start": time.time(),
 }
@@ -62,19 +64,33 @@ def snapshot():
     with _lock:
         d = dict(stats)
     d["uptime_s"] = int(time.time() - d["session_start"])
-    d["cost_cny"] = round(
-        d["prompt_tokens"] / 1e6 * PRICES.get(d["last_model"], PRICES["unknown"])[0]
-        + d["completion_tokens"] / 1e6 * PRICES.get(d["last_model"], PRICES["unknown"])[1],
-        4,
-    )
+    d["cost_cny"] = round(d.get("cost_cny", 0.0), 4)
+    d["by_model"] = {k: {"prompt": v["prompt"], "completion": v["completion"],
+                         "cost_cny": round(v["cost"], 4)}
+                     for k, v in d.get("by_model", {}).items()}
     return d
 
 
 def record_usage(usage: dict, model: str):
+    """按【本次请求】的模型计价并累加。
+
+    之前是拿"最近一次模型"的价格去乘全部累计 token，一旦混用模型，
+    历史费用会被最近一次的价格整体重算 —— 数值会跳。
+    """
+    prompt = int(usage.get("prompt_tokens") or 0)
+    completion = int(usage.get("completion_tokens") or 0)
+    price = PRICES.get(model, PRICES["unknown"])
+    cost = prompt / 1e6 * price[0] + completion / 1e6 * price[1]
     with _lock:
-        stats["prompt_tokens"] += int(usage.get("prompt_tokens") or 0)
-        stats["completion_tokens"] += int(usage.get("completion_tokens") or 0)
+        stats["prompt_tokens"] += prompt
+        stats["completion_tokens"] += completion
         stats["total_tokens"] += int(usage.get("total_tokens") or 0)
+        stats["cost_cny"] = stats.get("cost_cny", 0.0) + cost
+        bucket = stats.setdefault("by_model", {}).setdefault(
+            model or "unknown", {"prompt": 0, "completion": 0, "cost": 0.0})
+        bucket["prompt"] += prompt
+        bucket["completion"] += completion
+        bucket["cost"] += cost
         stats["requests"] += 1
         stats["last_model"] = model or "unknown"
 

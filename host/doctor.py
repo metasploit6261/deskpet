@@ -90,11 +90,15 @@ async def check_ble():
 
     status = None
     if os.path.exists(STATUS_FILE):
-        try:
-            with open(STATUS_FILE, encoding="utf-8") as fp:
-                status = json.load(fp)
-        except Exception:
-            status = None
+        # 守护进程可能正在原子替换该文件，Windows 上偶发 PermissionError，重试几次
+        for _ in range(5):
+            try:
+                with open(STATUS_FILE, encoding="utf-8") as fp:
+                    status = json.load(fp)
+                break
+            except Exception:
+                status = None
+                time.sleep(0.05)
 
     if status and status.get("connected"):
         age = (time.time() * 1000.0 - float(status.get("updatedAtMs", 0))) / 1000.0

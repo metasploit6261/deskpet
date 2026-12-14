@@ -88,6 +88,10 @@ static bool jsonLong(const String &s, const char *key, long &out) {
     if (p < 0) return false;
     p++;
     while (p < (int)s.length() && (s[p] == ' ' || s[p] == '\t')) p++;
+    if (p >= (int)s.length()) return false;
+    const char c0 = s[p];
+    // 不是数字或负号就别当成 0：否则 "t":"abc" 会被静默解析成 0
+    if (c0 != '-' && (c0 < '0' || c0 > '9')) return false;
     out = strtol(s.c_str() + p, nullptr, 10);
     return true;
 }
@@ -100,10 +104,19 @@ static bool jsonStr(const String &s, const char *key, String &out) {
     if (p < 0) return false;
     p = s.indexOf('"', p);
     if (p < 0) return false;
-    int e = s.indexOf('"', p + 1);
-    if (e < 0) return false;
-    out = s.substring(p + 1, e);
-    return true;
+
+    // 逐字符扫描并处理转义：否则 "a\"b" 会在 \" 处提前截断
+    out = "";
+    for (int i = p + 1; i < (int)s.length(); i++) {
+        const char c = s[i];
+        if (c == '\\' && i + 1 < (int)s.length()) {
+            out += s[++i];
+            continue;
+        }
+        if (c == '"') return true;      // 正常结束
+        out += c;
+    }
+    return false;                       // 引号没闭合，按失败处理
 }
 
 /* ---------------- 界面 ---------------- */
@@ -309,6 +322,7 @@ static bool petForceRedraw = true;
 static uint32_t awakeUntilMs = 0;        // 睡着被摸醒后的清醒期
 static uint32_t ignoreTouchUntil = 0;    // 唤醒屏幕那一下，别当成"摸头"
 static uint32_t noticeUntilMs = 0;       // "被戳了一下"的轻反馈（只抖位置，不换动画）
+static bool petOffline = false;          // 连接着但 30 秒收不到数据（协议 2.5）
 
 /* 按行合并同色像素再 fillRect：比逐像素少几十倍调用 */
 static void drawPstFrame(uint8_t idx, int ox, int oy) {
@@ -347,6 +361,7 @@ static void drawPstFrame(uint8_t idx, int ox, int oy) {
  * 摸头改成"当前动画 + 纯位移跳起"，螃蟹尺寸绝对不变。
  */
 static const PstState *pickState() {
+    if (petOffline)               return &PST_IDLE;    // 失联：站着不动，不假装在干活
     if (pet.state == "Energetic") return &PST_TYPING;
     if (pet.state == "Anxious")   return &PST_ANNOYED;
     if (pet.state == "Tired")     return &PST_THINKING;
@@ -430,6 +445,13 @@ static void drawPetFrame(uint32_t now) {
 
     // 状态文字要用"显示状态"：睡着被摸醒时画面上已经站起来了，
     // 文字还写 Sleepy 会前后矛盾
+    if (petOffline) {
+        petCanvas.setTextColor(petCanvas.color565(230, 180, 60), TFT_BLACK);
+        petCanvas.drawString("Offline", 6, 28, 2);
+        petCanvas.pushSprite(0, 22);
+        return;
+    }
+
     const bool shownSleepy = (pet.state == "Sleepy") && (now < awakeUntilMs);
     petCanvas.setTextColor(shownSleepy ? petCanvas.color565(46, 204, 113) : moodColor(), TFT_BLACK);
     petCanvas.drawString(shownSleepy ? "Content" : pet.state.c_str(), 6, 28, 2);
@@ -612,9 +634,16 @@ class RxCallbacks : public BLECharacteristicCallbacks {
         long n;
         String s;
 
+        // 协议版本：不认识就整包忽略，避免用旧格式误改状态
+        if (jsonLong(v, "v", n) && n != 1) {
+            Serial.printf("[ble] ignore packet: unsupported v=%ld\n", n);
+            return;
+        }
+
         if (jsonStr(v, "cmd", s)) {
             if (s == "pause")  pet.paused = true;
             if (s == "resume") pet.paused = false;
+            if (s == "sleep")  goToSleep();          // 与文档 2.3 一致：远程软关机
             if (charTx) {
                 String ack = String("{\"v\":1,\"ack\":\"") + s + "\"}";
                 charTx->setValue((uint8_t *)ack.c_str(), ack.length());
@@ -795,6 +824,10 @@ void loop() {
     }
 
     if (screenIdx == 0) {
+        // 协议 2.5：连接着但 30 秒没有数据 → 失联（不重启，只换表情）
+        petOffline = pet.connected && pet.lastPacketMs != 0 &&
+                     (millis() - pet.lastPacketMs > 30000UL);
+
         // ---- 宠物界面：形象动画 ----
         if (touched && !wokeByTouch && millis() > ignoreTouchUntil) {
             if (pet.state == "Sleepy") {

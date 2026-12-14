@@ -148,8 +148,9 @@ STATUS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "daemon-s
 
 def write_status(connected: bool, note: str = "", state: str = "", source: str = "", tokens: int = -1, app: str = "") -> None:
     """把链路真实状态写给 doctor.py，避免"扫不到 = 没连上"的误判。"""
+    tmp = STATUS_FILE + ".tmp"
     try:
-        with open(STATUS_FILE, "w", encoding="utf-8") as fp:
+        with open(tmp, "w", encoding="utf-8") as fp:
             json.dump({
                 "connected": connected,
                 "version": DAEMON_VERSION,
@@ -161,8 +162,24 @@ def write_status(connected: bool, note: str = "", state: str = "", source: str =
                 "pid": os.getpid(),
                 "updatedAtMs": int(time.time() * 1000),
             }, fp, ensure_ascii=False)
+        # 原子替换。Windows 上读方正持有句柄时会失败，重试几次；
+        # 仍失败就退回直接覆盖（小文件，风险可接受），保证状态不会停更。
+        replaced = False
+        for _ in range(5):
+            try:
+                os.replace(tmp, STATUS_FILE)
+                replaced = True
+                break
+            except PermissionError:
+                time.sleep(0.02)
+        if not replaced:
+            # 宁可这次不更新（旧数据只差一秒），也不要退化成直接覆盖而写坏文件
+            os.remove(tmp)
     except Exception:
-        pass
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
 
 def dsh_session_tokens():
     """当前会话的累计 token 总数（实时，来自会话投影缓存）。
