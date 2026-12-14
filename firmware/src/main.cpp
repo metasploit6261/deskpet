@@ -72,6 +72,9 @@ struct PetState {
     bool  paused   = false;
     uint32_t lastPacketMs = 0;
     int   rssi     = 0;
+  bool  approving = false;   // 有任务在等板子授权
+  String approvalId = "";
+  String approvalTool = "";
     volatile bool uiDirty = true;   // 蓝牙任务只置位，绘制交给主循环
 };
 
@@ -445,6 +448,27 @@ static void drawPetFrame(uint32_t now) {
 
     // 状态文字要用"显示状态"：睡着被摸醒时画面上已经站起来了，
     // 文字还写 Sleepy 会前后矛盾
+    // 授权请求：整屏改成两栏，左拒绝、右允许
+    if (pet.approving) {
+        petCanvas.fillSprite(TFT_BLACK);
+        petCanvas.setTextColor(TFT_WHITE, TFT_BLACK);
+        petCanvas.drawString("ALLOW?", 6, 4, 4);
+
+        char tl[24];
+        snprintf(tl, sizeof(tl), "%.16s", pet.approvalTool.c_str());
+        petCanvas.setTextColor(petCanvas.color565(150, 170, 190), TFT_BLACK);
+        petCanvas.drawString(tl, 6, 30, 2);
+
+        petCanvas.fillRect(0, 62, 158, 56, petCanvas.color565(120, 40, 40));
+        petCanvas.fillRect(162, 62, 158, 56, petCanvas.color565(30, 110, 60));
+        petCanvas.setTextColor(TFT_WHITE, petCanvas.color565(120, 40, 40));
+        petCanvas.drawString("NO", 58, 80, 4);
+        petCanvas.setTextColor(TFT_WHITE, petCanvas.color565(30, 110, 60));
+        petCanvas.drawString("YES", 196, 80, 4);
+        petCanvas.pushSprite(0, 22);
+        return;
+    }
+
     if (petOffline) {
         petCanvas.setTextColor(petCanvas.color565(230, 180, 60), TFT_BLACK);
         petCanvas.drawString("Offline", 6, 28, 2);
@@ -653,6 +677,13 @@ class RxCallbacks : public BLECharacteristicCallbacks {
             return;
         }
 
+        if (jsonLong(v, "ap", n)) {
+            pet.approving = (n == 1);
+            if (!pet.approving) { pet.approvalId = ""; pet.approvalTool = ""; }
+        }
+        if (jsonStr(v, "ai", s)) pet.approvalId = s;
+        if (jsonStr(v, "at", s)) pet.approvalTool = s;
+
         if (jsonLong(v, "t", n)) pet.tokens = n;
         if (jsonLong(v, "l", n)) pet.limit  = n;
         if (jsonLong(v, "c", n)) pet.cpu    = (int)n;
@@ -830,7 +861,17 @@ void loop() {
 
         // ---- 宠物界面：形象动画 ----
         if (touched && !wokeByTouch && millis() > ignoreTouchUntil) {
-            if (pet.state == "Sleepy") {
+            if (pet.approving) {
+                // 授权：左半屏拒绝，右半屏允许（模态，优先于其它触摸行为）
+                const bool allow = (tx >= 160);
+                char ev[128];
+                snprintf(ev, sizeof(ev),
+                         "{\"v\":1,\"evt\":\"approval\",\"id\":\"%s\",\"ok\":%d}",
+                         pet.approvalId.c_str(), allow ? 1 : 0);
+                sendBoardEvent(ev);
+                pet.approving = false;      // 立刻收起，等下一包确认
+                pet.uiDirty = true;
+            } else if (pet.state == "Sleepy") {
                 // 睡着的时候摸它 = 叫醒，不该跳起来
                 sendBoardEvent("{\"v\":1,\"evt\":\"touch\"}");
             } else if (pet.state == "Content" || pet.state.length() == 0) {

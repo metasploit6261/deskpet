@@ -20,6 +20,14 @@ const STATE_FILE = path.join(HOME_DIR, 'deskpet-state.json')
 const STATE_TMP = STATE_FILE + '.tmp'
 const EVENT_LOG = path.join(HOME_DIR, 'deskpet-events.log')
 
+// 板子审批：插件写"待批"文件，守护进程写完"答复"文件
+const APPROVAL_FILE = path.join(HOME_DIR, 'deskpet-approval.json')
+const APPROVAL_ANSWER = path.join(HOME_DIR, 'deskpet-approval-answer.json')
+const APPROVAL_SEEN = path.join(HOME_DIR, 'deskpet-approval-seen.json')   // 守护进程已收到请求的标记
+const APPROVAL_SEEN_MS = 3000      // 3 秒内没人来取，就直接交回 GUI
+const APPROVAL_TIMEOUT_MS = 20000   // 板子 20 秒内没回应 → 交回 GUI 的应答者
+const APPROVAL_POLL_MS = 120
+
 const IDLE_GRACE_MS = 10000     // 普通事件（start/chunk）后 10 秒没新事件才判空闲：盖住思考停顿
 const END_COOLDOWN_MS = 8000    // 收到 end 帧后等多久再判空闲：要盖住"思考停顿"和短工具调用
 const EVENT_LOG_MAX = 400       // 事件日志行数上限（只用于排查签名）
@@ -83,6 +91,78 @@ function appendEventLog(name, args) {
       args: args.map(a => describe(a)).slice(0, 4),
     }) + '\n', 'utf8')
   } catch { /* 日志失败不影响主流程 */ }
+}
+
+function writeJsonAtomic(file, payload) {
+    try {
+        fs.mkdirSync(HOME_DIR, { recursive: true })
+        const tmp = file + '.tmp'
+        fs.writeFileSync(tmp, JSON.stringify(payload), 'utf8')
+        fs.renameSync(tmp, file)
+        return true
+    } catch {
+        return false
+    }
+}
+
+/**
+ * 板子审批：问板子要不要放行，超时就把问题交回原来的应答者。
+ *
+ * 安全性：
+ *  - 任何异常都不外抛（外抛会让审批 fail-closed 成 unavailable，工具全被拒）
+ *  - 超时 / 答复对不上 / 请求被取消 → 一律 next()，让 GUI 照常询问
+ *  - 只有明确拿到 allow / deny 才返回结果
+ */
+async function askBoard(req, next) {
+    const id = String(req.callId || req.toolName || 'x') + '-' + Date.now().toString(36)
+    const pending = {
+        id,
+        tool: String(req.toolName || 'tool').slice(0, 24),
+        reason: String(req.reason || '').slice(0, 60),
+        ts: Date.now(),
+    }
+    if (!writeJsonAtomic(APPROVAL_FILE, pending)) return next()
+
+    // 先确认有人在收：守护进程读到请求后会写 seen 标记。
+    // 没人收（桌宠没连/守护进程没跑）就立刻交回 GUI，避免白等 20 秒。
+    const seenDeadline = Date.now() + APPROVAL_SEEN_MS
+    let seen = false
+    while (Date.now() < seenDeadline) {
+        try {
+            const s = JSON.parse(fs.readFileSync(APPROVAL_SEEN, 'utf8'))
+            if (s && s.id === id) { seen = true; break }
+        } catch { /* 还没人取 */ }
+        if (req.signal && req.signal.aborted) break
+        await new Promise(r => setTimeout(r, 100))
+    }
+    if (!seen) {
+        try { fs.rmSync(APPROVAL_FILE, { force: true }) } catch { }
+        return next()
+    }
+
+    const deadline = Date.now() + APPROVAL_TIMEOUT_MS
+    let decision = null
+    try {
+        while (Date.now() < deadline) {
+            if (req.signal && req.signal.aborted) break
+            try {
+                const ans = JSON.parse(fs.readFileSync(APPROVAL_ANSWER, 'utf8'))
+                if (ans && ans.id === id && (ans.decision === 'allow' || ans.decision === 'deny')) {
+                    decision = ans.decision
+                    break
+                }
+            } catch { /* 还没答复 */ }
+            await new Promise(r => setTimeout(r, APPROVAL_POLL_MS))
+        }
+    } catch { /* 读失败按超时处理 */ }
+
+    try { fs.rmSync(APPROVAL_FILE, { force: true }) } catch { }
+    try { fs.rmSync(APPROVAL_ANSWER, { force: true }) } catch { }
+    try { fs.rmSync(APPROVAL_SEEN, { force: true }) } catch { }
+
+    if (decision === 'allow') return 'allowed-once'
+    if (decision === 'deny') return 'rejected'
+    return next()
 }
 
 function writeState() {
@@ -213,6 +293,18 @@ export function apply(ctx) {
 
   const disposers = []
   attach(ctx, disposers)
+
+  // 审批 waterfall：板子能应答就由板子决定，否则原样交回 GUI。
+  // 注意这个监听必须永不外抛：抛异常会让审批 fail-closed，工具全部被拒。
+  try {
+    ctx.on('approval/request', async (req, next) => {
+      try {
+        return await askBoard(req, next)
+      } catch {
+        try { return await next() } catch { return 'unavailable' }
+      }
+    })
+  } catch { /* 该版本没有审批服务时跳过 */ }
 
   const timer = setInterval(() => {
     // 注意：不管忙闲都要写心跳。否则空闲一段时间后状态文件"过期"，

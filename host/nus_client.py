@@ -45,6 +45,9 @@ DEVICE_NAME = "DeskPet"
 STATES = ["Content", "Energetic", "Tired", "Sleepy"]
 DSH_BUSY_WINDOW = 10.0   # DSH 文件多久没动就认为它闲下来了
 DESKPET_STATE_FILE = os.path.expanduser("~/.dsh/deskpet-state.json")
+DESKPET_APPROVAL = os.path.expanduser("~/.dsh/deskpet-approval.json")
+DESKPET_APPROVAL_ANSWER = os.path.expanduser("~/.dsh/deskpet-approval-answer.json")
+DESKPET_APPROVAL_SEEN = os.path.expanduser("~/.dsh/deskpet-approval-seen.json")
 DSH_USAGE_FILE = os.path.expanduser("~/.dsh/.dshw-usage.json")   # DSH 自己的用量账本
 DESKPET_STATE_MAX_AGE = 25.0   # 状态文件多久没刷新就认为插件没在跑
 IDLE_SLEEP_AFTER = 90.0   # 连续多少秒没有任何活动才进入 Sleepy
@@ -223,6 +226,36 @@ def dsh_tokens_since(since_ms: float):
         return None, 0
 
 
+def pending_approval():
+    """读插件写下的待批请求；没有则返回 None。"""
+    try:
+        with open(DESKPET_APPROVAL, encoding="utf-8") as fp:
+            data = json.load(fp)
+        # 超过 30 秒的旧请求不再展示（大概率插件已经超时收回了）
+        if time.time() * 1000.0 - float(data.get("ts", 0)) > 30000:
+            return None
+        # 标记"我收到了"：插件据此确认有人在收，否则它 3 秒后就交回 GUI
+        try:
+            with open(DESKPET_APPROVAL_SEEN, "w", encoding="utf-8") as fp:
+                json.dump({"id": data.get("id", ""), "ts": int(time.time() * 1000)}, fp)
+        except Exception:
+            pass
+        return data
+    except Exception:
+        return None
+
+
+def answer_approval(req_id: str, allow: bool) -> None:
+    """把板子的决定写回给插件（原子写）。"""
+    tmp = DESKPET_APPROVAL_ANSWER + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fp:
+            json.dump({"id": req_id, "decision": "allow" if allow else "deny",
+                       "ts": int(time.time() * 1000)}, fp)
+        os.replace(tmp, DESKPET_APPROVAL_ANSWER)
+    except Exception:
+        pass
+
 def dsh_plugin_state():
     """读 DeskPet 插件写的状态文件。
 
@@ -346,6 +379,17 @@ async def run_session(args):
         # 板子上的 KEY 键被按下 → 触发一次 AI 请求
         if '"evt":"key"' in text.replace(" ", ""):
             key_event.set()
+        # 板子对审批的答复
+        if '"evt":"approval"' in text.replace(" ", ""):
+            try:
+                evt = json.loads(text)
+                rid = evt.get("id", "")
+                ok = bool(evt.get("ok", 0))
+                if rid:
+                    answer_approval(rid, ok)
+                    log(f"板子审批: {'允许' if ok else '拒绝'} ({rid[:20]})")
+            except Exception:
+                pass
         # 睡着时被摸了一下 → 立刻当作"有活动"
         if '"evt":"touch"' in text.replace(" ", ""):
             touch_ts["t"] = time.time()
@@ -554,6 +598,13 @@ async def run_session(args):
 
             if tok_value is not None:
                 data["t"] = tok_value
+
+            # 有待批请求就把请求信息一起发给板子
+            req = pending_approval()
+            if req is not None:
+                data["ap"] = 1
+                data["ai"] = str(req.get("id", ""))
+                data["at"] = str(req.get("tool", ""))[:16]
 
             raw = json.dumps(data, separators=(",", ":")).encode()
             try:
