@@ -415,7 +415,9 @@ async def run_session(args):
 
             # 其它 AI 应用是否在生成：并进 working（任一来源在忙就算忙）
             app_active, app_name, app_info = (False, "", {})
-            if app_watcher is not None:
+            # 有精确日志源（ChatGPT 的 rollout 日志）时，不再使用 I/O 推断：
+            # 后者在应用空闲时也会偶发尖峰，会造成"任务结束后又亮几秒"。
+            if app_watcher is not None and not args.codex:
                 try:
                     app_active, app_name, app_info = app_watcher.poll()
                 except Exception:
@@ -541,7 +543,7 @@ async def run_session(args):
                 await client.write_gatt_char(CHAR_RX_UUID, raw, response=False)
                 print(f"-> {raw.decode():60s}  ({len(raw)} B)", flush=True)
                 write_status(True, "pushing", str(data.get("s", "?")), source, int(data.get("t", -1)),
-                             app_name if app_active else "")
+                             ("codex" if codex_running else (app_name if app_active else "")))
             except Exception as e:
                 log(f"发送失败: {e}")
                 break
