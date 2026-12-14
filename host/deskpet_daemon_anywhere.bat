@@ -7,10 +7,10 @@ title DeskPet Daemon (auto restart)
 echo.
 echo ==========================================
 echo  DeskPet daemon  -  %DATE% %TIME%
-echo   pet types while DSH AI is working
+echo   sources: DSH plugin + ChatGPT desktop log
 echo   press Ctrl+C twice to stop
 echo ==========================================
-py nus_client.py --proxy --dsh --daemon
+py nus_client.py --proxy --dsh --codex --daemon
 echo.
 echo [daemon exited] restarting in 3 seconds...
 timeout /t 3 /nobreak >nul

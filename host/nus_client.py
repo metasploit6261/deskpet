@@ -27,6 +27,16 @@ import sys
 import time
 import urllib.request
 
+try:
+    from ai_apps import AppWatcher          # 与本文件同目录
+except Exception:                            # 缺文件时降级为"不监视其它应用"
+    AppWatcher = None
+
+try:
+    from codex_source import CodexSource     # ChatGPT 桌面版会话日志
+except Exception:
+    CodexSource = None
+
 SERVICE_UUID = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 CHAR_RX_UUID = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"  # PC -> 板子
 CHAR_TX_UUID = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"  # 板子 -> PC
@@ -136,7 +146,7 @@ DAEMON_VERSION = 3          # 3 = 支持插件状态 + 状态文件
 STATUS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "daemon-status.json")
 
 
-def write_status(connected: bool, note: str = "", state: str = "", source: str = "", tokens: int = -1) -> None:
+def write_status(connected: bool, note: str = "", state: str = "", source: str = "", tokens: int = -1, app: str = "") -> None:
     """把链路真实状态写给 doctor.py，避免"扫不到 = 没连上"的误判。"""
     try:
         with open(STATUS_FILE, "w", encoding="utf-8") as fp:
@@ -147,6 +157,7 @@ def write_status(connected: bool, note: str = "", state: str = "", source: str =
                 "state": state,
                 "source": source,
                 "tokens": tokens,
+                "app": app,
                 "pid": os.getpid(),
                 "updatedAtMs": int(time.time() * 1000),
             }, fp, ensure_ascii=False)
@@ -327,6 +338,21 @@ async def run_session(args):
         write_status(True, "ble connected")
         connect_ms = time.time() * 1000.0   # 从这一刻开始累计 token
         baseline_tokens = dsh_session_tokens()   # 连接瞬间的会话累计值
+        # ChatGPT 桌面版：读它的会话日志（精确状态 + token）
+        codex_src = None
+        codex_baseline = None
+        if args.codex and CodexSource is not None:
+            codex_src = CodexSource()
+            st0 = codex_src.poll()
+            codex_baseline = st0["tokens"]
+            log(f"已接入 ChatGPT 桌面版日志（基线 token={codex_baseline}）")
+        # 其它 AI 应用（ChatGPT 等）：没有事件接口，只能看进程 I/O 与 CPU
+        app_watcher = None
+        if args.apps and AppWatcher is not None:
+            names = [s.strip().lower() for s in args.apps.split(",") if s.strip()]
+            if names:
+                app_watcher = AppWatcher(names)
+                log(f"同时监视应用: {', '.join(names)}")
         sent_tokens = 0
         sent_requests = 0
         await client.start_notify(CHAR_TX_UUID, on_notify)
@@ -387,6 +413,31 @@ async def run_session(args):
                     args.dsh and (time.time() - last_dsh_change) < DSH_BUSY_WINDOW)
                 source = "infer"
 
+            # 其它 AI 应用是否在生成：并进 working（任一来源在忙就算忙）
+            app_active, app_name, app_info = (False, "", {})
+            if app_watcher is not None:
+                try:
+                    app_active, app_name, app_info = app_watcher.poll()
+                except Exception:
+                    app_active = False
+            if app_active:
+                working = True
+
+            # ChatGPT 桌面版：日志说它在跑就是真在跑
+            codex_delta = None
+            codex_running = False
+            if codex_src is not None:
+                try:
+                    cst = codex_src.poll()
+                    codex_running = bool(cst.get("running"))
+                    if cst.get("tokens") is not None:
+                        if codex_baseline is None or cst["tokens"] < codex_baseline:
+                            codex_baseline = cst["tokens"]
+                        codex_delta = max(0, cst["tokens"] - codex_baseline)
+                    if codex_running:
+                        working = True
+                except Exception:
+                    pass
             # 关键：正在干活时也算"有活动"，否则窗口一过就会直接掉进 Sleepy
             if working:
                 last_activity = time.time()
@@ -465,24 +516,32 @@ async def run_session(args):
                         "c": cpu, "s": mood}
             # 用 DSH 用量账本覆盖 token 数：必须在发送【之前】完成，
             # 否则重新编码的 payload 根本发不出去（曾经踩过这个坑）。
+            tok_value = None
+            if codex_running and codex_delta is not None:
+                tok_value = codex_delta          # ChatGPT 在干活：显示它的用量
             if args.dsh:
                 cur = dsh_session_tokens()
                 if cur is not None:
                     # 换了会话或缓存被重置时，重新建立基线而不是显示负数
                     if baseline_tokens is None or cur < baseline_tokens:
                         baseline_tokens = cur
-                    data["t"] = min(max(cur - baseline_tokens, 0), 2_000_000_000)
+                    if tok_value is None:
+                        tok_value = min(max(cur - baseline_tokens, 0), 2_000_000_000)
                 else:
                     # 兜底：退回 DSH 用量账本（有几分钟延迟）
                     tok, nreq = dsh_tokens_since(connect_ms)
-                    if tok is not None:
-                        data["t"] = min(int(tok), 2_000_000_000)
+                    if tok is not None and tok_value is None:
+                        tok_value = min(int(tok), 2_000_000_000)
+
+            if tok_value is not None:
+                data["t"] = tok_value
 
             raw = json.dumps(data, separators=(",", ":")).encode()
             try:
                 await client.write_gatt_char(CHAR_RX_UUID, raw, response=False)
                 print(f"-> {raw.decode():60s}  ({len(raw)} B)", flush=True)
-                write_status(True, "pushing", str(data.get("s", "?")), source, int(data.get("t", -1)))
+                write_status(True, "pushing", str(data.get("s", "?")), source, int(data.get("t", -1)),
+                             app_name if app_active else "")
             except Exception as e:
                 log(f"发送失败: {e}")
                 break
@@ -504,6 +563,8 @@ def main():
     p.add_argument("--ask-model", default="deepseek-chat", help="模型名")
     p.add_argument("--ask-prompt", default="用一句话说明你现在在做什么。", help="按键时发送的提示词")
     p.add_argument("--dsh", action="store_true", help="监视 DSH 桌面端，AI 干活时让桌宠敲键盘")
+    p.add_argument("--apps", default="", help="另外监视的应用进程名（I/O 推断），例如 chatgpt")
+    p.add_argument("--codex", action="store_true", help="读取 ChatGPT 桌面版会话日志（精确状态与 token）")
     p.add_argument("--daemon", action="store_true", help="守护模式：断线自动重连，适合开机自启")
     args = p.parse_args()
 
