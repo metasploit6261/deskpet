@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>工位搭档 · 易拉宝</title>
+<style>
+  /* 成品 800×1800mm，四边各 3mm 出血 → 页面 806×1806mm */
+  @page { size: 806mm 1806mm; margin: 0; }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    background: #0E1420;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body {
+    font-family: "Microsoft YaHei", "SimHei", "Noto Sans SC", sans-serif;
+    color: #F2F5F8;
+  }
+
+  .page {
+    width: 806mm;
+    height: 1806mm;
+    background: #0E1420;
+    padding: 50mm 50mm 70mm 50mm;   /* 安全区；底部多留（易拉宝底座遮挡） */
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 14mm;
+  }
+
+  .bg-glow {
+    position: absolute; inset: 0;
+    background: radial-gradient(1100mm 700mm at 85% 4%, rgba(217,119,87,.30), transparent 65%),
+                radial-gradient(900mm 600mm at 0% 60%, rgba(43,108,255,.14), transparent 60%);
+  }
+  .page > * { position: relative; z-index: 1; }
+
+  /* 顶部赛事信息 */
+  .event {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 15mm; color: #9FB0C4; letter-spacing: 1mm;
+    border-bottom: 0.5mm solid rgba(255,255,255,.12);
+    padding-bottom: 8mm;
+  }
+  .event .team { color: #E7EFF7; }
+
+  /* 主标题 */
+  .title {
+    font-size: 104mm; font-weight: 800; letter-spacing: 5mm;
+    color: #F6F1EC; line-height: 1.05;
+  }
+  .subtitle {
+    margin-top: 8mm;
+    font-size: 32mm; font-weight: 600;
+    color: #D97757;
+    letter-spacing: 1.5mm;
+  }
+  .oneline {
+    margin-top: 14mm;
+    font-size: 20mm; line-height: 1.55;
+    color: #C9D5E3;
+    border-left: 3mm solid #D97757;
+    padding-left: 10mm;
+    max-width: 670mm;
+  }
+
+  /* 数据条 */
+  .stats { display: flex; gap: 10mm; margin-top: 18mm; }
+  .stat {
+    flex: 1;
+    background: rgba(255,255,255,.05);
+    border: 0.5mm solid rgba(255,255,255,.10);
+    border-radius: 6mm;
+    padding: 10mm 8mm;
+    text-align: center;
+  }
+  .stat .num { font-size: 40mm; font-weight: 800; color: #FFB38A; line-height: 1; }
+  .stat .lbl { font-size: 13.5mm; color: #A8B6C7; margin-top: 4mm; }
+
+  /* 形象展示 */
+  .shots { display: flex; gap: 8mm; margin-top: 6mm; }
+  .shot-card {
+    background: #0B1019;
+    border: 0.6mm solid rgba(255,255,255,.12);
+    border-radius: 8mm;
+    overflow: hidden;
+    flex: 1;
+    display: flex; flex-direction: column;
+  }
+  .shot-card.big { flex: 2.2; }
+  .shot-card img { display: block; width: 100%; height: auto; }
+  .shot-card .cap { font-size: 13.5mm; color: #C2CEDC; padding: 6mm 8mm 8mm; line-height: 1.4; }
+  .shot-card .cap b { color: #F1F4F8; }
+
+  /* 亮点卡 */
+  .cards { display: flex; gap: 9mm; }
+  .card {
+    flex: 1;
+    background: rgba(255,255,255,.055);
+    border: 0.6mm solid rgba(255,255,255,.12);
+    border-radius: 8mm;
+    padding: 11mm;
+  }
+  .card .k { font-size: 22mm; font-weight: 700; color: #FFB38A; margin-bottom: 5mm; }
+  .card .v { font-size: 14.5mm; line-height: 1.5; color: #BFCBDA; }
+
+  /* 功能列表 */
+  .features { display: flex; flex-direction: column; gap: 7mm; }
+  .feat { display: flex; gap: 9mm; align-items: flex-start; }
+  .feat .dot {
+    width: 9mm; height: 9mm; border-radius: 50%;
+    background: #D97757; margin-top: 7mm; flex: 0 0 auto;
+  }
+  .feat .t { font-size: 19mm; font-weight: 700; color: #F1F4F8; }
+  .feat .d { font-size: 14mm; color: #B8C5D4; line-height: 1.5; margin-top: 2mm; }
+
+  .sec-title {
+    font-size: 22mm; font-weight: 700; color: #E7EFF7;
+    margin-bottom: 8mm; letter-spacing: 1mm;
+    display: flex; align-items: center; gap: 6mm;
+  }
+  .sec-title::before {
+    content: ""; width: 4mm; height: 22mm; background: #D97757; border-radius: 2mm;
+  }
+
+  /* 技术标签 */
+  .tech { display: flex; flex-wrap: wrap; gap: 7mm; }
+  .tag {
+    font-size: 13.5mm; color: #DDE6F0;
+    border: 0.5mm solid rgba(255,255,255,.22);
+    border-radius: 20mm; padding: 5mm 11mm;
+    background: rgba(255,255,255,.04);
+  }
+
+  /* 底部 */
+  .foot {
+    display: flex; justify-content: space-between; align-items: flex-end;
+    border-top: 0.6mm solid rgba(255,255,255,.14);
+    padding-top: 13mm;
+  }
+  .foot .big { font-size: 30mm; font-weight: 800; color: #F6F1EC; letter-spacing: 2mm; }
+  .foot .small { font-size: 13.5mm; color: #93A5BA; margin-top: 4mm; line-height: 1.6; }
+  .qr {
+    width: 95mm; height: 95mm;
+    border: 0.6mm dashed rgba(255,255,255,.35);
+    border-radius: 5mm;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11mm; color: #7F93A8; text-align: center; line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="bg-glow"></div>
+
+  <div class="event">
+    <span>东南大学第一届新生 AI 创客大赛</span>
+    <span class="team">大肥鱼队</span>
+  </div>
+
+  <div>
+    <div class="title">工位搭档</div>
+    <div class="subtitle">它知道你的 AI 在忙什么</div>
+    <div class="oneline">
+      给开发者用的硬件桌宠，实时显示 AI 编程用量与工作状态。
+      放在桌上，余光就能看见 AI 在思考、在敲键盘，还是已经休息了。
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="num">7</div><div class="lbl">套状态动画 · 跟真实进展走</div></div>
+      <div class="stat"><div class="num">2s</div><div class="lbl">停下后回到站立</div></div>
+      <div class="stat"><div class="num">15s</div><div class="lbl">蓝牙广播自愈</div></div>
+      <div class="stat"><div class="num">0</div><div class="lbl">数据上传 · 纯本地运行</div></div>
+    </div>
+  </div>
+
+  <div>
+    <div class="sec-title">它长这样</div>
+    <div class="shots">
+      <div class="shot-card big">
+        <img src="img/char_typing.png" alt="AI 敲键盘">
+        <div class="cap"><b>AI 在干活：</b>螃蟹坐下敲键盘，身后的代码窗口一起亮起来。</div>
+      </div>
+      <div class="shot-card">
+        <img src="img/char_idle.png" alt="空闲站立">
+        <div class="cap"><b>空闲：</b>安静站立</div>
+      </div>
+      <div class="shot-card">
+        <img src="img/char_happy.png" alt="摸头">
+        <div class="cap"><b>摸头：</b>冒个小星星</div>
+      </div>
+      <div class="shot-card">
+        <img src="img/char_sleeping.png" alt="睡着">
+        <div class="cap"><b>困了：</b>趴下打 Zzz</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="cards">
+    <div class="card">
+      <div class="k">真实状态</div>
+      <div class="v">事件与日志驱动，不是猜的。开始干活约 1 秒亮起，停下约 2 秒回到站立。</div>
+    </div>
+    <div class="card">
+      <div class="k">多 AI 跟随</div>
+      <div class="v">DSH 与 ChatGPT 桌面版自动跟随：谁在干活就显示谁，空闲时安静站立。</div>
+    </div>
+    <div class="card">
+      <div class="k">板端授权</div>
+      <div class="v">触摸屏左右两栏直接批准或拒绝 AI 的工具权限，离开电脑也能处理。</div>
+    </div>
+  </div>
+
+  <div class="features">
+    <div class="feat">
+      <div class="dot"></div>
+      <div><div class="t">累计用量，一眼看到</div>
+        <div class="d">显示本次蓝牙连接以来的 token（按「万」「亿」缩写），数字来自真实用量口径。</div></div>
+    </div>
+    <div class="feat">
+      <div class="dot"></div>
+      <div><div class="t">触摸互动</div>
+        <div class="d">站立时摸它：带预压与落地缓冲的起跳，连续抚摸会一颗颗冒爱心；睡着时摸它会被叫醒。</div></div>
+    </div>
+    <div class="feat">
+      <div class="dot"></div>
+      <div><div class="t">自己会回血</div>
+        <div class="d">BLE 广播看门狗 15 秒自愈、断线自动重连、链路体检脚本；数据进程写完还会核对。</div></div>
+    </div>
+    <div class="feat">
+      <div class="dot"></div>
+      <div><div class="t">纯本地</div>
+        <div class="d">不联网、不上传对话内容与用量数据；一块开发板即可运行。</div></div>
+    </div>
+  </div>
+
+  <div class="tech">
+    <span class="tag">LILYGO T-Display-S3 Touch</span>
+    <span class="tag">ESP32-S3</span>
+    <span class="tag">BLE NUS</span>
+    <span class="tag">DSH 插件</span>
+    <span class="tag">ChatGPT 日志解析</span>
+    <span class="tag">16 色 4bit 动画</span>
+  </div>
+
+  <div class="foot">
+    <div>
+      <div class="big">大肥鱼队</div>
+      <div class="small">
+        东南大学第一届新生 AI 创客大赛<br>
+        github.com/metasploit6261/deskpet
+      </div>
+    </div>
+    <div class="qr">二维码<br>（仓库 / 演示视频）</div>
+  </div>
+</div>
+</body>
+</html>
