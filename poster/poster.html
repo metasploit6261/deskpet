@@ -49,10 +49,35 @@
   }
   .event .team { color: #E7EFF7; }
 
+  .hero-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 14mm; }
+  .hero-left { flex: 1 1 auto; min-width: 0; }
+  .hero-right {
+    flex: 0 0 236mm;
+    display: flex; flex-direction: column; align-items: center; gap: 12mm;
+    padding-top: 6mm;
+  }
+  .emblem {
+    width: 198mm; height: 198mm;
+    border-radius: 50%;
+    filter: drop-shadow(0 0 10mm rgba(0,0,0,.35));
+  }
+  .hero-slogan { text-align: center; }
+  .hero-slogan .l1 {
+    font-size: 46mm; font-weight: 800; color: #D97757;
+    line-height: 1.08; letter-spacing: 2mm;
+  }
+  .hero-slogan .l2 {
+    font-size: 25mm; font-weight: 600; color: #E7EFF7;
+    margin-top: 3mm; letter-spacing: 1.5mm;
+  }
+  .hero-slogan .l3 {
+    font-size: 13.5mm; color: #93A5BA; margin-top: 5mm; letter-spacing: 1mm;
+  }
+
   /* 主标题 */
   .title {
-    font-size: 104mm; font-weight: 800; letter-spacing: 5mm;
-    color: #F6F1EC; line-height: 1.05;
+    font-size: 92mm; font-weight: 800; letter-spacing: 5mm;
+    color: #F6F1EC; line-height: 1.05; white-space: nowrap;
   }
   .subtitle {
     margin-top: 8mm;
@@ -164,11 +189,24 @@
   </div>
 
   <div>
-    <div class="title">工位搭档</div>
-    <div class="subtitle">它知道你的 AI 在忙什么</div>
-    <div class="oneline">
-      给开发者用的硬件桌宠，实时显示 AI 编程用量与工作状态。
-      放在桌上，余光就能看见 AI 在思考、在敲键盘，还是已经休息了。
+    <div class="hero-row">
+      <div class="hero-left">
+        <div class="title">工位搭档</div>
+        <div class="subtitle">它知道你的 AI 在忙什么</div>
+        <div class="oneline">
+          给开发者用的硬件桌宠，实时显示 AI 编程用量与工作状态。
+          放在桌上，余光就能看见 AI 在思考、在敲键盘，还是已经休息了。
+        </div>
+      </div>
+
+      <div class="hero-right">
+        <img class="emblem" src="img/seu-emblem.png" alt="东南大学校徽">
+        <div class="hero-slogan">
+          <div class="l1">AI 在忙？</div>
+          <div class="l2">看一眼就知道</div>
+          <div class="l3">纯本地运行 · 不联网</div>
+        </div>
+      </div>
     </div>
 
     <div class="stats">

@@ -7,7 +7,7 @@
 | 文件 | 作用 |
 |---|---|
 | **`poster.html`** | **设计源文件**（HTML + 内联 CSS，尺寸/配色/文案都在里面）|
-| `img/` | 用到的图片（`char_*.png` 是固件动画的单帧放大版）|
+| `img/` | 用到的图片（`char_*.png` 是固件动画的单帧放大版，`seu-emblem.png` 是东南大学校徽）|
 | `poster.pdf` | 浏览器导出的成品（806×1806 mm，矢量文字、字体已嵌入）|
 | `poster_preview.png` | 整页预览图（看排版用）|
 | `render.ps1` | 一键重新导出 PDF |
@@ -46,3 +46,11 @@ powershell -ExecutionPolicy Bypass -File poster\render.ps1
 
 `Microsoft YaHei`（系统自带）。导出时浏览器会**子集嵌入**（实测 PDF 中有 4 个
 `MicrosoftYaHei` 字体子集）。换电脑/换字体时请检查 PDF 里字体是否仍为嵌入状态。
+
+## 校徽来源
+
+`img/seu-emblem.png` 取自**东南大学官网**校标介绍页的原始 PNG（578×578，透明底）：
+<https://www.seu.edu.cn/_upload/article/images/99/67/fecb6e794dc3afe3442ad7e1ef8b/b5e2b5d5-a230-462a-b22b-dff07dfd3875.png>
+
+官网声明：校标不得任意修改，不得用于与学校无关的用途。本图仅原样放置（未改色/变形/重绘），用于校内赛事海报。
+对外发布前建议按赛事要求确认校徽使用规范。
