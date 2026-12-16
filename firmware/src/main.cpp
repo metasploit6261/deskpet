@@ -332,6 +332,13 @@ static const int PST_OX = (320 - PST_W) / 2;    // 96 宽居中
 static const int PST_OY = 20;                   // 画布 120 高，80 高居中
 
 static uint32_t jumpStartMs = 0;
+static bool touchWasDown = false;
+static int previousTouchX = -1;
+static uint32_t pettingStartMs = 0;
+static uint32_t pettingUntilMs = 0;
+static int pettingX = 0;
+static bool pettingActive = false;
+static uint32_t lastPetHeartMs = 0;
 
 /* 连续抚摸：最多同时飘 3 颗爱心，每颗独立计时与横向偏移 */
 static const uint8_t HEART_SLOTS = 3;
@@ -449,19 +456,21 @@ static void drawPetFrame(uint32_t now) {
         curFrameInState = (uint8_t)((curFrameInState + 1) % curStatePtr->count);
     }
 
-    // 起跳：只改纵向位置，动画照常播，所以螃蟹大小不会变
+    // 起跳：预压时缩小一点，落地时缓冲回弹，保留原始逐帧角色轮廓。
     int lift = 0;
-    // 起跳三段：预压(90ms，向下压) → 腾空(300ms，抛物线上抛 22px) → 落地缓冲(140ms，向下沉)
-    // 只有位移，不换帧：这样尺寸绝对不变，也不受调色板影响
+    float jumpScale = 1.0f;
     if (jumpStartMs) {
         const uint32_t e = now - jumpStartMs;
         if (e < 90) {
-            lift = 4;                                  // 预压：蹲一下，蓄力
+            lift = 4;
+            jumpScale = 0.90f;
         } else if (e < 390) {
             const float t = (e - 90) / 300.0f;
-            lift = -(int)(sinf(t * (float)PI) * 22.0f); // 腾空
+            lift = -(int)(sinf(t * (float)PI) * 24.0f);
         } else if (e < 530) {
-            lift = 3;                                  // 落地缓冲：压一下再回位
+            const float t = (e - 390) / 140.0f;
+            lift = (int)(3.0f * (1.0f - t));
+            jumpScale = 0.90f + 0.10f * t;
         } else {
             jumpStartMs = 0;
         }
@@ -477,19 +486,59 @@ static void drawPetFrame(uint32_t now) {
         nx = (e > 150) ? 3 : -3;          // 先右后左，各约 150ms
     }
 
+    const bool petting = pettingActive && (int32_t)(pettingUntilMs - now) > 0;
+    const int scaleQ = (int)(jumpScale * 100.0f + 0.5f);
+    static int lastScaleQ = 100;
+    static bool lastPetting = false;
     // 内容没变就不重画
     static int    lastF = -1, lastLift = 0, lastJx = 0, lastNx = 0;
     static long   lastTok = -2;
     static String lastState = "";
     if (!petForceRedraw && f == lastF && lift == lastLift && jx == lastJx &&
-        nx == lastNx && pet.tokens == lastTok && pet.state == lastState &&
+        nx == lastNx && scaleQ == lastScaleQ && petting == lastPetting &&
+        pet.tokens == lastTok && pet.state == lastState &&
         !heartsAlive(now)) return;
     petForceRedraw = false;
     lastF = f; lastLift = lift; lastJx = jx; lastNx = nx;
+    lastScaleQ = scaleQ; lastPetting = petting;
     lastTok = pet.tokens; lastState = pet.state;
 
     petCanvas.fillSprite(TFT_BLACK);      // 纯黑底
-    drawPstFrame(f, PST_OX + jx + nx, PST_OY + lift);
+    if (scaleQ == 100) {
+        drawPstFrame(f, PST_OX + jx + nx, PST_OY + lift);
+    } else {
+        // 最近邻缩放点阵帧，并按连续同色像素合并绘制。
+        const int drawW = PST_W * scaleQ / 100;
+        const int drawH = PST_H * scaleQ / 100;
+        const int sx = PST_OX + jx + nx + (PST_W - drawW) / 2;
+        const int sy = PST_OY + lift + PST_H - drawH;
+        const uint8_t *src = pst_data[f];
+        for (int dy = 0; dy < drawH; dy++) {
+            const int srcY = dy * 100 / scaleQ;
+            int dx = 0;
+            while (dx < drawW) {
+                const int pos = srcY * PST_W + dx * 100 / scaleQ;
+                const uint8_t b0 = src[pos >> 1];
+                const uint8_t ci = (pos & 1) ? b0 >> 4 : b0 & 0x0F;
+                int run = 1;
+                while (dx + run < drawW) {
+                    const int np = srcY * PST_W + (dx + run) * 100 / scaleQ;
+                    const uint8_t b1 = src[np >> 1];
+                    const uint8_t ni = (np & 1) ? b1 >> 4 : b1 & 0x0F;
+                    if (ni != ci) break;
+                    run++;
+                }
+                if (ci) petCanvas.fillRect(sx + dx, sy + dy, run, 1, pst_palette[ci]);
+                dx += run;
+            }
+        }
+    }
+    if (petting) {
+        const uint32_t elapsed = now - pettingStartMs;
+        const int bob = (int)(sinf((elapsed / 180.0f) * (float)PI) * 3.0f);
+        drawHeart(&petCanvas, constrain(pettingX - 2, 4, 314), max(2, PST_OY - 10 - bob),
+                  petCanvas.color565(255, 120, 160));
+    }
 
     // 左上角文字
     char buf[48];
@@ -856,6 +905,9 @@ void loop() {
             tx = p.x;
             ty = p.y;
             touched = true;
+            const bool touchEdge = !touchWasDown;
+            touchWasDown = true;
+            if (touchEdge) previousTouchX = tx;
             lastTouch = millis();
             lastActiveMs = millis();
             awakeUntilMs = millis() + 5000;    // 摸一下就算"醒着"，5 秒内不趴回去
@@ -865,7 +917,15 @@ void loop() {
                 // 一次点击会在多次循环里都报触摸事件，唤醒后要把这一整段都忽略掉
                 ignoreTouchUntil = millis() + 500;
             }
+        } else {
+            touchWasDown = false;
+            previousTouchX = -1;
+            pettingActive = false;
         }
+    } else {
+        touchWasDown = false;
+        previousTouchX = -1;
+        pettingActive = false;
     }
 
     // ---- AI 干活 / 出错时把屏幕叫醒（软关机时不打扰）----
@@ -922,6 +982,23 @@ void loop() {
 
         // ---- 宠物界面：形象动画 ----
         if (touched && !wokeByTouch && millis() > ignoreTouchUntil) {
+            const bool overHead = tx >= PST_OX + 12 && tx <= PST_OX + PST_W - 12 &&
+                                  ty >= PST_OY + 4 && ty <= PST_OY + 42;
+            const int dx = previousTouchX >= 0 ? abs(tx - previousTouchX) : 0;
+            if (overHead && dx >= 2 && !pet.approving) {
+                if (!pettingActive || (int32_t)(millis() - pettingUntilMs) >= 0)
+                    pettingStartMs = millis();
+                pettingActive = true;
+                pettingX = tx;
+                pettingUntilMs = millis() + 240;
+                if (millis() - lastPetHeartMs >= 180) {
+                    spawnHeart();
+                    lastPetHeartMs = millis();
+                }
+            } else if (!overHead) {
+                pettingActive = false;
+            }
+            previousTouchX = tx;
             if (pet.approving) {
                 // 授权：左半屏拒绝，右半屏允许（模态，优先于其它触摸行为）
                 const bool allow = (tx >= 160);
@@ -938,7 +1015,7 @@ void loop() {
             } else if (pet.state == "Content" || pet.state.length() == 0) {
                 // 只有"站着"的时候摸它才跳；干活/焦虑/累的时候不打断它
                 triggerJump();
-                spawnHeart();              // 连着摸会一颗接一颗冒爱心
+                if (!pettingActive) spawnHeart();
             } else {
                 // 其它状态：只给一个很轻的反馈——左右抖一下，动画照常播
                 noticeUntilMs = millis() + 300;

@@ -34,3 +34,5 @@ scripts/_*
 # 运行期状态文件（守护进程写，体检读）
 host/daemon-status.json
 host/*.tmp
+
+dist/
