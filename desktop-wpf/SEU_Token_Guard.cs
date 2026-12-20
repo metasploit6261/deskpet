@@ -4,6 +4,7 @@
 // The numeric panel is hidden by default and toggled with a single click.
 
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.IO;
 using System.Windows;
@@ -46,22 +47,38 @@ namespace DeskPet
 
         Canvas _root, _stage;
         Rectangle _hitArea;
-        Ellipse _glow, _body, _shine, _footL, _footR, _antennaBall;
-        Ellipse _eyeL, _eyeR, _pupilL, _pupilR, _cheekL, _cheekR;
-        Path _mouth;
-        Line _antennaStem;
-
-        LinearGradientBrush _bodyBrush;
-        GradientStop _bodyTop, _bodyBottom;
+        Ellipse _glow;
         RadialGradientBrush _glowBrush;
         GradientStop _glowInner;
-        SolidColorBrush _antennaBrush, _mouthBrush;
-
-        ScaleTransform _breath, _eyeScaleL, _eyeScaleR;
+        ScaleTransform _breath;
         TranslateTransform _bob;
         TransformGroup _group;
-        ScaleTransform _antennaSquash;        // stretches the antenna on a yawn
-        TranslateTransform _footLPush, _footRPush;
+        readonly List<Rectangle> _pixelParts = new List<Rectangle>();
+        readonly List<Rectangle> _faceParts = new List<Rectangle>();   // 当前表情的眼睛/眼泪像素
+        readonly Dictionary<string, string[]> _eyeLFace = new Dictionary<string, string[]>
+        {
+            { "default", new[] { ".....", ".KKK.", ".KKK.", ".KKK.", ".KKK.", ".KKK.", ".KKK.", "....." } },
+            { "happy",   new[] { ".....", ".....", ".KKK.", "KK.KK", "K...K", ".....", ".....", "....." } },
+            { "wince",   new[] { ".....", "KK...", ".KKK.", "...KK", ".KKK.", "KK...", ".....", "....." } },
+            { "cry",     new[] { ".....", ".KKK.", ".KKK.", ".KKK.", ".KKK.", "..T..", ".TTT.", "..T.." } },
+            { "smug",    new[] { ".....", ".....", ".....", "KKKKK", ".KKK.", ".KKK.", ".....", "....." } },
+            { "yawn",    new[] { ".....", ".....", ".....", ".....", "KKKKK", ".....", ".....", "....." } },
+            { "sleep",   new[] { ".....", ".....", ".....", "K...K", "KK.KK", ".KKK.", ".....", "....." } },
+        };
+        readonly Dictionary<string, string[]> _eyeRFace = new Dictionary<string, string[]>
+        {
+            { "default", new[] { ".....", ".KKK.", ".KKK.", ".KKK.", ".KKK.", ".KKK.", ".KKK.", "....." } },
+            { "happy",   new[] { ".....", ".....", ".KKK.", "KK.KK", "K...K", ".....", ".....", "....." } },
+            { "wince",   new[] { ".....", "...KK", ".KKK.", "KK...", ".KKK.", "...KK", ".....", "....." } },
+            { "cry",     new[] { ".....", ".KKK.", ".KKK.", ".KKK.", ".KKK.", "..T..", ".TTT.", "..T.." } },
+            { "smug",    new[] { ".....", ".....", ".....", "KKKKK", ".KKK.", ".KKK.", ".....", "....." } },
+            { "yawn",    new[] { ".....", ".....", ".....", ".....", "KKKKK", ".....", ".....", "....." } },
+            { "sleep",   new[] { ".....", ".....", ".....", "K...K", "KK.KK", ".KKK.", ".....", "....." } },
+        };
+        const double Pixel = 12;
+        const double PetLeft = 34, PetTop = 44;
+        static readonly Color ClawdBody = Color.FromRgb(0xD7, 0x77, 0x57);
+        string _face = "";
 
         Border _panel;
         TextBlock _tMood, _tQuota, _tCpu, _tMem, _tAgent, _tToken;
@@ -75,7 +92,7 @@ namespace DeskPet
         double _hello = 3.0;   // startup "wave" so the pet is easy to spot
 
         Mood _mood = Mood.Content;
-        Color _curTop = Color.FromRgb(0x6C, 0xB8, 0xF6);
+        Color _curTop = Color.FromRgb(0xD7, 0x77, 0x57);
         Color _curBottom = Color.FromRgb(0x3E, 0x8F, 0xE0);
         Color _curAntenna = Color.FromRgb(0x9A, 0xE0, 0x8A);
         Color _curMouth = Color.FromRgb(0x24, 0x28, 0x33);
@@ -141,111 +158,104 @@ namespace DeskPet
 
         void BuildVisuals()
         {
-            _root = new Canvas();
-            _root.Width = PetSize;
-            _root.Height = FullH;
-
-            _hitArea = new Rectangle();
-            // Only the body box is clickable; the transparent headroom above
-            // passes clicks through to whatever window is underneath.
-            _hitArea.Width = PetSize; _hitArea.Height = PetSize;
-            _hitArea.Fill = Brushes.Transparent;
-            Canvas.SetTop(_hitArea, Head);
-            _root.Children.Add(_hitArea);
-
-            _stage = new Canvas();
-            _stage.Width = PetSize; _stage.Height = PetSize;
-            Canvas.SetTop(_stage, Head);   // leave headroom above for stretches
-            _root.Children.Add(_stage);
-
+            _root = new Canvas { Width = PetSize, Height = FullH };
+            _hitArea = new Rectangle { Width = PetSize, Height = PetSize, Fill = Brushes.Transparent };
+            Canvas.SetTop(_hitArea, Head); _root.Children.Add(_hitArea);
+            _stage = new Canvas { Width = PetSize, Height = PetSize };
+            Canvas.SetTop(_stage, Head); _root.Children.Add(_stage);
             _group = new TransformGroup();
             _breath = new ScaleTransform(1, 1, Cx, Cy);
-            _bob = new TranslateTransform(0, 0);
-            _group.Children.Add(_breath);
-            _group.Children.Add(_bob);
-            _stage.RenderTransform = _group;
-
-            _glow = new Ellipse();
-            _glow.Width = (Rx + 26) * 2;
-            _glow.Height = (Ry + 26) * 2;
-            _glowInner = new GradientStop(Color.FromArgb(150, 0x4F, 0xD1, 0xA5), 0.55);
+            _bob = new TranslateTransform();
+            _group.Children.Add(_breath); _group.Children.Add(_bob); _stage.RenderTransform = _group;
+            _glow = new Ellipse { Width = 190, Height = 160 };
+            _glowInner = new GradientStop(Color.FromArgb(120, 0xD7, 0x77, 0x57), 0.55);
             _glowBrush = new RadialGradientBrush();
             _glowBrush.GradientStops.Add(_glowInner);
-            _glowBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 0x4F, 0xD1, 0xA5), 1.0));
-            _glow.Fill = _glowBrush;
-            Canvas.SetLeft(_glow, Cx - _glow.Width / 2);
-            Canvas.SetTop(_glow, Cy - _glow.Height / 2);
-            _glow.Opacity = 0.25;
-            _stage.Children.Add(_glow);
+            _glowBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 0xD7, 0x77, 0x57), 1));
+            _glow.Fill = _glowBrush; Canvas.SetLeft(_glow, Cx - 95); Canvas.SetTop(_glow, Cy - 66);
+            _glow.Opacity = 0.22; _stage.Children.Add(_glow);
 
-            _antennaBrush = new SolidColorBrush(_curAntenna);
-            _antennaStem = new Line();
-            _antennaStem.X1 = Cx; _antennaStem.Y1 = Cy - Ry + 8;
-            _antennaStem.X2 = Cx; _antennaStem.Y2 = Cy - Ry - 22;
-            _antennaStem.StrokeThickness = 5;
-            _antennaStem.StrokeStartLineCap = PenLineCap.Round;
-            _antennaStem.StrokeEndLineCap = PenLineCap.Round;
-            _antennaStem.Stroke = _antennaBrush;
-            _stage.Children.Add(_antennaStem);
-            _antennaBall = Blob(Cx - 8, Cy - Ry - 30, 16, 16, _curAntenna, 1.0);
-            _antennaSquash = new ScaleTransform(1, 1, 8, 8);
-            _antennaBall.RenderTransform = _antennaSquash;
-            _stage.Children.Add(_antennaBall);
-
-            _footL = Blob(Cx - 44, Cy + Ry - 6, 36, 16, Color.FromRgb(0x2A, 0x2F, 0x3A), 0.85);
-            _footR = Blob(Cx + 8, Cy + Ry - 6, 36, 16, Color.FromRgb(0x2A, 0x2F, 0x3A), 0.85);
-            _footLPush = new TranslateTransform(0, 0);
-            _footRPush = new TranslateTransform(0, 0);
-            _footL.RenderTransform = _footLPush;
-            _footR.RenderTransform = _footRPush;
-            _stage.Children.Add(_footL);
-            _stage.Children.Add(_footR);
-
-            _bodyBrush = new LinearGradientBrush();
-            _bodyTop = new GradientStop(_curTop, 0.0);
-            _bodyBottom = new GradientStop(_curBottom, 1.0);
-            _bodyBrush.StartPoint = new Point(0.5, 0);
-            _bodyBrush.EndPoint = new Point(0.5, 1);
-            _bodyBrush.GradientStops.Add(_bodyTop);
-            _bodyBrush.GradientStops.Add(_bodyBottom);
-            _body = new Ellipse();
-            _body.Width = Rx * 2; _body.Height = Ry * 2;
-            _body.Fill = _bodyBrush;
-            Canvas.SetLeft(_body, Cx - Rx);
-            Canvas.SetTop(_body, Cy - Ry);
-            _stage.Children.Add(_body);
-
-            _shine = Blob(Cx - 46, Cy - 54, 42, 26, Colors.White, 0.28);
-            _stage.Children.Add(_shine);
-
-            _cheekL = Blob(Cx - 56, Cy + 8, 26, 15, Color.FromRgb(0xFF, 0x8A, 0xA8), 0.42);
-            _cheekR = Blob(Cx + 30, Cy + 8, 26, 15, Color.FromRgb(0xFF, 0x8A, 0xA8), 0.42);
-            _stage.Children.Add(_cheekL);
-            _stage.Children.Add(_cheekR);
-
-            _eyeL = Blob(Cx - 32, Cy - 18, 26, 32, Colors.White, 1.0);
-            _eyeR = Blob(Cx + 6, Cy - 18, 26, 32, Colors.White, 1.0);
-            _eyeScaleL = new ScaleTransform(1, 1, 13, 16);
-            _eyeScaleR = new ScaleTransform(1, 1, 13, 16);
-            _eyeL.RenderTransform = _eyeScaleL;
-            _eyeR.RenderTransform = _eyeScaleR;
-            _stage.Children.Add(_eyeL);
-            _stage.Children.Add(_eyeR);
-
-            _pupilL = Blob(Cx - 24, Cy - 8, 12, 14, Color.FromRgb(0x24, 0x28, 0x33), 1.0);
-            _pupilR = Blob(Cx + 14, Cy - 8, 12, 14, Color.FromRgb(0x24, 0x28, 0x33), 1.0);
-            _stage.Children.Add(_pupilL);
-            _stage.Children.Add(_pupilR);
-
-            _mouthBrush = new SolidColorBrush(_curMouth);
-            _mouth = new Path();
-            _mouth.Stroke = _mouthBrush;
-            _mouth.StrokeThickness = 4;
-            _mouth.StrokeStartLineCap = PenLineCap.Round;
-            _mouth.StrokeEndLineCap = PenLineCap.Round;
-            _stage.Children.Add(_mouth);
-
+            AddPart(2, 0, 12, 8); // shell
+            AddPart(0, 4, 2, 2); AddPart(14, 4, 2, 2); // claws
+            AddPart(3, 8, 1, 2); AddPart(5, 8, 1, 2);
+            AddPart(10, 8, 1, 2); AddPart(12, 8, 1, 2);
+            ApplyFace("default");
             Content = _root;
+        }
+
+        // 按 skin.json 的 5×8 眼睛像素图绘制当前表情
+        void ApplyFace(string face)
+        {
+            if (face == _face) return;
+            _face = face;
+
+            string[] patL, patR;
+            if (!_eyeLFace.TryGetValue(face, out patL)) patL = _eyeLFace["default"];
+            if (!_eyeRFace.TryGetValue(face, out patR)) patR = _eyeRFace["default"];
+
+            foreach (Rectangle r in _faceParts)
+            {
+                _stage.Children.Remove(r);
+                _pixelParts.Remove(r);
+            }
+            _faceParts.Clear();
+
+            const double eyeW = 1.6667, eyeH = 2.6667;   // skin.json 里眼睛的格子尺寸
+            double cw = Pixel * eyeW / 5.0;
+            double ch = Pixel * eyeH / 8.0;
+
+            for (int side = 0; side < 2; side++)
+            {
+                double bx = PetLeft + Pixel * (side == 0 ? 3.6667 : 10.6667);
+                double by = PetTop + Pixel * 1.6667;
+                string[] pat = side == 0 ? patL : patR;
+
+                for (int row = 0; row < 8; row++)
+                {
+                    string line = pat[row];
+                    for (int col = 0; col < 5 && col < line.Length; col++)
+                    {
+                        char c = line[col];
+                        if (c == '.') continue;
+                        Color color = c == 'T'
+                            ? Color.FromRgb(0x8F, 0xD0, 0xFF)     // 眼泪
+                            : Color.FromRgb(0x14, 0x14, 0x13);    // 眼睛
+                        var r = new Rectangle
+                        {
+                            Width = cw, Height = ch,
+                            Fill = new SolidColorBrush(color),
+                            SnapsToDevicePixels = true,
+                        };
+                        Canvas.SetLeft(r, bx + col * cw);
+                        Canvas.SetTop(r, by + row * ch);
+                        _stage.Children.Add(r);
+                        _pixelParts.Add(r);
+                        _faceParts.Add(r);
+                    }
+                }
+            }
+        }
+
+        // Mood → 表情（对应 skin.json 的 faces）
+        static string FaceFor(Mood m)
+        {
+            switch (m)
+            {
+                case Mood.Energetic: return "happy";
+                case Mood.Tired:     return "yawn";
+                case Mood.Anxious:   return "wince";
+                case Mood.Sleepy:    return "sleep";
+                default:             return "default";
+            }
+        }
+
+        Rectangle AddPart(int x, int y, int w, int h, Color? color = null)
+        {
+            var r = new Rectangle { Width = Pixel * w, Height = Pixel * h,
+                Fill = new SolidColorBrush(color ?? ClawdBody),
+                SnapsToDevicePixels = true };
+            Canvas.SetLeft(r, PetLeft + Pixel * x); Canvas.SetTop(r, PetTop + Pixel * y);
+            _stage.Children.Add(r); _pixelParts.Add(r); return r;
         }
 
         Rectangle Bar(double left, double top, double w, double h, Color c)
@@ -562,6 +572,18 @@ namespace DeskPet
         Mood ComputeMood()
         {
             if (_sleeping) return Mood.Sleepy;
+            // 预览模式：直接按 progress 决定，方便逐个验证表情（不被额度/CPU 默认值干扰）
+            if (_preview)
+            {
+                switch (Progress)
+                {
+                    case "generating":
+                    case "thinking": return Mood.Energetic;
+                    case "stuck":    return Mood.Tired;
+                    case "error":    return Mood.Anxious;
+                    default:         return Mood.Content;
+                }
+            }
             if (_state.AgentError || Progress == "error") return Mood.Anxious;
             if (Progress == "stuck") return Mood.Tired;
             // 真实数据源：AI 正在生成 / 思考 → 活力状态
@@ -638,219 +660,38 @@ namespace DeskPet
             _tToken.Text = "Token\uff1a" + (_preview ? "12.8\u4e07" : FormatTokens(_state.Tokens));
         }
 
-        void SetMouth(double smile, double squiggle)
-        {
-            SetMouth(smile, squiggle, 0);
-        }
-
-        void SetMouth(double smile, double squiggle, double open)
-        {
-            PathGeometry g = new PathGeometry();
-            PathFigure f = new PathFigure();
-            f.StartPoint = new Point(Cx - 20, Cy + 30);
-            if (open > 0.05)
-            {
-                // Yawn: a round open mouth (drawn as a closed ellipse path).
-                double ry = 4 + 13 * open;
-                double rx = 5 + 8 * open;
-                Point top = new Point(Cx, Cy + 33 - ry);
-                Point bot = new Point(Cx, Cy + 33 + ry);
-                f.StartPoint = top;
-                ArcSegment a1 = new ArcSegment();
-                a1.Point = bot;
-                a1.Size = new Size(rx, ry);
-                a1.SweepDirection = SweepDirection.Clockwise;
-                a1.IsLargeArc = true;
-                f.Segments.Add(a1);
-                ArcSegment a2 = new ArcSegment();
-                a2.Point = top;
-                a2.Size = new Size(rx, ry);
-                a2.SweepDirection = SweepDirection.Clockwise;
-                a2.IsLargeArc = true;
-                f.Segments.Add(a2);
-                f.IsClosed = true;
-                _mouth.StrokeThickness = 0;
-                _mouth.Fill = _mouthBrush;
-            }
-            else if (squiggle > 0.5)
-            {
-                _mouth.StrokeThickness = 4;
-                _mouth.Fill = null;
-                f.StartPoint = new Point(Cx - 20, Cy + 30);
-                PolyLineSegment p = new PolyLineSegment();
-                p.Points.Add(new Point(Cx - 10, Cy + 36));
-                p.Points.Add(new Point(Cx, Cy + 30));
-                p.Points.Add(new Point(Cx + 10, Cy + 36));
-                p.Points.Add(new Point(Cx + 20, Cy + 30));
-                f.Segments.Add(p);
-                f.IsClosed = false;
-            }
-            else
-            {
-                _mouth.StrokeThickness = 4;
-                _mouth.Fill = null;
-                f.StartPoint = new Point(Cx - 20, Cy + 30);
-                QuadraticBezierSegment q = new QuadraticBezierSegment();
-                q.Point1 = new Point(Cx, Cy + 30 + 20 * smile);
-                q.Point2 = new Point(Cx + 20, Cy + 30);
-                f.Segments.Add(q);
-                f.IsClosed = false;
-            }
-            f.IsClosed = false;
-            g.Figures.Add(f);
-            _mouth.Data = g;
-        }
-
         void Animate(double dt)
         {
-            Color tTop, tBottom, tAntenna, tMouth;
-            double breathAmp, breathSpeed, bobAmp, smile, squiggle, eyeOpen;
-
-            switch (_mood)
-            {
-                case Mood.Energetic:
-                    tTop = Color.FromRgb(0x74, 0xE4, 0xC8);
-                    tBottom = Color.FromRgb(0x33, 0xA8, 0xE0);
-                    tAntenna = Color.FromRgb(0xFF, 0xE0, 0x6A);
-                    tMouth = Color.FromRgb(0x1C, 0x22, 0x2C);
-                    breathAmp = 0.055; breathSpeed = 2.6; bobAmp = 3.5;
-                    smile = 1.0; squiggle = 0; eyeOpen = 1.0;
-                    break;
-                case Mood.Tired:
-                    tTop = Color.FromRgb(0x9A, 0x8F, 0xC9);
-                    tBottom = Color.FromRgb(0x5E, 0x59, 0x8C);
-                    tAntenna = Color.FromRgb(0xB0, 0xA6, 0xD6);
-                    tMouth = Color.FromRgb(0x2A, 0x26, 0x36);
-                    breathAmp = 0.045; breathSpeed = 0.9; bobAmp = 1.5;
-                    smile = -0.5; squiggle = 0; eyeOpen = 0.55;
-                    break;
-                case Mood.Anxious:
-                    tTop = Color.FromRgb(0xFF, 0xB1, 0x7A);
-                    tBottom = Color.FromRgb(0xE0, 0x5C, 0x5C);
-                    tAntenna = Color.FromRgb(0xFF, 0x7A, 0x7A);
-                    tMouth = Color.FromRgb(0x3A, 0x14, 0x18);
-                    breathAmp = 0.075; breathSpeed = 4.6; bobAmp = 5.0;
-                    smile = -0.2; squiggle = 1; eyeOpen = 1.05;
-                    break;
-                case Mood.Sleepy:
-                    tTop = Color.FromRgb(0x5A, 0x64, 0x86);
-                    tBottom = Color.FromRgb(0x33, 0x3B, 0x55);
-                    tAntenna = Color.FromRgb(0x6E, 0x7A, 0xA0);
-                    tMouth = Color.FromRgb(0x20, 0x24, 0x30);
-                    breathAmp = 0.022; breathSpeed = 0.6; bobAmp = 1.0;
-                    smile = 0.1; squiggle = 0; eyeOpen = 0.12;
-                    break;
-                default:
-                    tTop = Color.FromRgb(0x6C, 0xB8, 0xF6);
-                    tBottom = Color.FromRgb(0x3E, 0x8F, 0xE0);
-                    tAntenna = Color.FromRgb(0x9A, 0xE0, 0x8A);
-                    tMouth = Color.FromRgb(0x24, 0x28, 0x33);
-                    breathAmp = 0.038; breathSpeed = 1.6; bobAmp = 3.0;
-                    smile = 0.6; squiggle = 0; eyeOpen = 1.0;
-                    break;
-            }
-
-            double k = 1 - Math.Exp(-4.0 * dt);
-            _curTop = Lerp(_curTop, tTop, k);
-            _curBottom = Lerp(_curBottom, tBottom, k);
-            _curAntenna = Lerp(_curAntenna, tAntenna, k);
-            _curMouth = Lerp(_curMouth, tMouth, k);
-            _bodyTop.Color = _curTop;
-            _bodyBottom.Color = _curBottom;
-            _antennaBrush.Color = _curAntenna;
-            _antennaBall.Fill = new SolidColorBrush(_curAntenna);
-            _mouthBrush.Color = _curMouth;
-
+            double speed = _mood == Mood.Sleepy ? 0.65 : (_mood == Mood.Energetic ? 2.4 : 1.45);
+            double amp = _mood == Mood.Sleepy ? 0.025 : 0.045;
+            double pulse = Math.Sin(_t * speed * Math.PI);
+            _breath.ScaleY = 1 + pulse * amp;
+            _breath.ScaleX = 1 - pulse * amp * 0.35;
+            _bob.Y = Math.Sin(_t * speed * 1.1 * Math.PI) * (_mood == Mood.Sleepy ? 1 : 3);
             double cpu = Cpu / 100.0;
-            double breathe = Math.Sin(_t * breathSpeed * Math.PI) * breathAmp;
-            _breath.ScaleY = 1 + breathe;
-            _breath.ScaleX = 1 - breathe * 0.5;
-            _bob.Y = Math.Sin(_t * breathSpeed * 1.1 * Math.PI) * bobAmp;
-
-            double glowPulse = 0.5 + 0.5 * Math.Sin(_t * (0.9 + cpu * 3.2) * Math.PI);
-            _glow.Opacity = 0.14 + cpu * 0.55 * glowPulse + 0.12;
-            _glowInner.Color = Color.FromArgb(
-                (byte)(90 + 120 * cpu), _curAntenna.R, _curAntenna.G, _curAntenna.B);
-
-            // Startup hello: a brighter, slightly larger presence for a moment.
-            if (_hello > 0)
-            {
-                double h = _hello / 3.0;
-                _glow.Opacity = Math.Min(1.0, _glow.Opacity + 0.35 * h);
-                _breath.ScaleY += 0.03 * h * Math.Sin(_t * 6.0);
-            }
-
+            _glow.Opacity = 0.12 + cpu * (0.22 + 0.15 * (0.5 + 0.5 * Math.Sin(_t * 2)));
+            _glowInner.Color = Color.FromArgb(100, ClawdBody.R, ClawdBody.G, ClawdBody.B);
             _blinkTimer -= dt;
-            if (_blinkTimer <= 0)
-            {
-                _blink = 1.0;
-                _blinkTimer = 1.6 + new Random(Environment.TickCount).NextDouble() * 3.0;
-            }
-            _blink = Math.Max(0, _blink - dt * 6.0);
+            if (_blinkTimer <= 0) { _blink = 1; _blinkTimer = 1.8 + new Random(Environment.TickCount).NextDouble() * 3; }
+            _blink = Math.Max(0, _blink - dt * 6);
 
-            double eyeScale = eyeOpen * (1 - 0.85 * _blink);
-            _eyeScaleL.ScaleY = eyeScale;
-            _eyeScaleR.ScaleY = eyeScale;
-
-            double drift = _mood == Mood.Anxious ? 3.0 : 1.4;
-            double dx = Math.Sin(_t * (1.3 + cpu) * Math.PI) * drift;
-            Canvas.SetLeft(_pupilL, Cx - 24 + dx);
-            Canvas.SetLeft(_pupilR, Cx + 14 + dx);
-
-            // Stretch: an obvious "wake up and reach" pose -- the body pulls
-            // tall and thin, floats up, the antenna extends, the feet push
-            // apart, and it yawns. Runs on a 0..1 progress curve so the
-            // anticipation, the big reach, and the settle are all visible.
-            double yawn = 0;
+            // 表情：眨眼时闭眼（yawn 图案的横线眼）；报错时带泪（cry）
+            string wantFace = FaceFor(_mood);
+            if (_mood == Mood.Anxious && _state.AgentError) wantFace = "cry";
+            else if (_blink > 0.5 && _mood != Mood.Sleepy) wantFace = "yawn";
+            ApplyFace(wantFace);
+            double stretch = 0;
             if (_stretch > 0)
             {
-                _stretch = Math.Max(0, _stretch - dt * 0.9);
-                double es = Math.Sin(_stretch * Math.PI) * 0.12;
-                _breath.ScaleY += es;
-                _breath.ScaleX -= es * 0.4;
                 _stretch = Math.Max(0, _stretch - dt);
-                double p = 1 - _stretch / StretchDur;   // 0 -> 1
-                if (_stretchP >= 0) p = _stretchP;
-                double s;
-                if (p < 0.22)
-                {
-                    double u = p / 0.22;                 // anticipation crouch
-                    s = -0.16 * u;
-                }
-                else if (p < 0.62)
-                {
-                    double u = (p - 0.22) / 0.40;        // the big reach
-                    u = u * u * (3 - 2 * u);
-                    s = -0.16 + 1.16 * u;
-                }
-                else
-                {
-                    double u = (p - 0.62) / 0.38;        // settle + overshoot
-                    u = u * u * (3 - 2 * u);
-                    s = 1.0 * (1 - u);
-                }
-
-                _breath.ScaleY += 0.46 * s;              // pull tall
-                _breath.ScaleX -= 0.17 * s;              // ...and thin
-                _bob.Y -= 16 * s;                        // float upward
-                _antennaSquash.ScaleY = 1 + 1.7 * Math.Max(0, s);
-                _footLPush.X = -10 * s;                  // feet push outward
-                _footRPush.X = 10 * s;
-                yawn = Math.Max(0, Math.Min(1, s * 1.25));
+                double phase = _stretchP >= 0 ? _stretchP : 1 - _stretch / StretchDur;
+                stretch = Math.Sin(Math.Max(0, Math.Min(1, phase)) * Math.PI);
+                _breath.ScaleY += 0.18 * stretch; _breath.ScaleX -= 0.06 * stretch; _bob.Y -= 8 * stretch;
             }
-            else
-            {
-                _antennaSquash.ScaleY = 1;
-                _footLPush.X = 0;
-                _footRPush.X = 0;
-            }
-
-            _jitter = _mood == Mood.Anxious ? Math.Sin(_t * 40.0) * 1.6 : _jitter * (1 - k);
+            foreach (Rectangle r in _pixelParts) r.RenderTransform = new TranslateTransform(0, -stretch * 4);
+            _jitter = _mood == Mood.Anxious ? Math.Sin(_t * 40) * 1.6 : _jitter * 0.9;
             Canvas.SetLeft(_stage, _jitter);
-
-            SetMouth(smile, squiggle, yawn);
         }
-
         // Offline render helper: paint one frame, open the panel, save a PNG.
         public void RenderPreview(string path, double cpu, double mem, double quota, string progress, bool panel)
         {
@@ -944,3 +785,5 @@ namespace DeskPet
         }
     }
 }
+
+

@@ -1,16 +1,40 @@
 # SEU_Token_Guard 桌面桌宠（WPF / C#）
 
 与 `firmware/`（ESP32 硬件桌宠）配套的 **Windows 桌面版桌宠**：一个透明、置顶的 WPF 窗口，
-用颜色、呼吸、光晕、嘴和眼睛表达情绪；情绪来自真实 CPU / 内存占用以及 AI 额度 / agent 进度数据源。
+主形象是按像素网格绘制的 **Clawd**（橘红身体、钳臂、四条腿、深色眼睛），
+表情与呼吸/浮动/抖动/拉伸动画反映真实 CPU / 内存与 AI 状态数据源。
 
 ## 状态（2026-12-20）
 
 | 项 | 状态 |
 |---|---|
 | 编译（net8.0-windows） | ✅ **已通过**：0 警告 0 错误 |
-| 离线渲染预览 | ✅ **已验证**：`SEU_Token_Guard.exe --shot out.png panel` 产出 `preview_panel.png` |
-| 实时窗口运行 | ⏳ 未在本机实际运行观察（需桌面会话） |
-| PetState 数据源 | ✅ **已接入**：`host/daemon-status.json` + `~/.dsh/deskpet-state.json`（旧 txt 作兜底）|
+| 主形象 | ✅ **已改为 Clawd**（16×10 像素网格，矢量矩形） |
+| 表情映射 | ✅ **已实现**：Mood → skin.json 的 faces（含眨眼/泪） |
+| 离线渲染预览 | ✅ **已验证**：`--shot out.png panel <progress>`（见下） |
+| 实时窗口运行 | ✅ 用户已确认可运行（自包含版）；本轮 Clawd 改动只做了离线验证 |
+| PetState 数据源 | ✅ **已接入**：`host/daemon-status.json` + `~/.dsh/deskpet-state.json`（旧 txt 兜底） |
+
+## 主形象：Clawd
+
+素材来自 `reference/physics-clawd-pet/skins/clawd/skin.json`（MIT，只读引用）：
+
+- 16×10 像素网格，每格 12px（`Pixel` 常量），舞台 260×260
+- 颜色：身体 `#D77757`、眼睛 `#141413`、眼泪 `#8FD0FF`
+- 部件：身体 12×8、左右钳臂 2×2、四条腿 1×2
+- 眼睛：5×8 像素图案，按 skin.json 的 `faces` 绘制
+
+情绪 → 表情（`FaceFor`）：
+
+| Mood | 表情 | 触发（真实数据源） |
+|---|---|---|
+| Energetic | happy | AI 生成中 / 思考中 |
+| Tired | yawn | 卡住了 / 额度低 |
+| Anxious | wince（报错时 cry，带泪） | AI 报错 / CPU 过高 |
+| Sleepy | sleep | 休眠 |
+| Content | default | 空闲 |
+
+眨眼时短暂切到闭眼图案（yawn 的横线眼）；`_stretch` 拉伸、呼吸缩放、浮动、焦虑抖动都作用在像素部件上。
 
 ## 怎么构建
 
@@ -21,32 +45,79 @@ $env:DOTNET_ROOT = 'D:\大肥鱼\.dotnet\sdk'
 $env:DOTNET_CLI_HOME = 'D:\大肥鱼\.dotnet\cli-home'
 $env:NUGET_PACKAGES = 'D:\大肥鱼\.dotnet\nuget'
 cd D:\大肥鱼\deskpet\desktop-wpf
-& 'D:\大肥鱼\.dotnet\sdk\dotnet.exe' build -c Release
+& 'D:\大肥鱼\.dotnet\sdk\dotnet.exe' build -c Release --no-restore
 ```
 
-> 在受限沙箱中构建时，还需把 `APPDATA` / `LOCALAPPDATA` / `TEMP` / `TMP` 指到工作区（NuGet 与 MSBuild 会用它们）。
+> 受限沙箱中把 `TEMP`/`TMP` 指到工作区即可离线编译；首次还原需要 `APPDATA`/`LOCALAPPDATA` 或完整权限。
+> 本机系统只装了 .NET 7 运行时，所以 exe 需要下面的自包含发布版。
 
-## 怎么运行
+## 怎么运行（双击）
+
+使用**自包含发布**版本（.NET 8 运行时已打包）：
+
+```
+desktop-wpf\publish\win-x64\SEU_Token_Guard.exe      ← 双击这个
+```
+
+`bin\Release\net8.0-windows\` 下的是框架依赖版，本机会弹
+"You must install or update .NET to run this application"。
+
+生成自包含版：
 
 ```powershell
-# 实时桌宠窗口
-bin\Release\net8.0-windows\SEU_Token_Guard.exe
-
-# 离线渲染一张预览（不显示窗口）
-bin\Release\net8.0-windows\SEU_Token_Guard.exe --shot preview_panel.png panel thinking
+& 'D:\大肥鱼\.dotnet\sdk\dotnet.exe' publish -c Release -r win-x64 --self-contained true -o publish\win-x64
 ```
+
+`publish/` 不进 git（`.gitignore`），展开约 160MB；`dist\desktop-pet-win-x64.zip`（67MB）可直接分发。
+
+## 离线渲染 / 调试
+
+```powershell
+# 离线渲染一张预览（不显示窗口）：progress = idle/thinking/generating/stuck/error
+SEU_Token_Guard.exe --shot out.png panel thinking
+SEU_Token_Guard.exe --shot out.png panel error      # 看 wince 脸
+SEU_Token_Guard.exe --shot out.png panel stuck      # 看 yawn（闭眼）脸
+
+# 打印一次实时状态读取结果到文本文件
+SEU_Token_Guard.exe --state out.txt
+```
+
+预览模式（`--shot`）下情绪直接由 progress 决定，方便逐个验证表情。
 
 ## 目录
 
 | 文件 | 内容 |
 |---|---|
-| `SEU_Token_Guard.cs` | 全部窗口逻辑（原 Gitee 文件，已修若干编译错误）|
-| `DesktopSupport.cs` | 补全缺失的 `SystemMonitor` / `PetState`（最小实现）|
-| `Program.cs` | 入口（原文件没有 Main），支持 `--shot` 离线渲染 |
-| `SEU_Token_Guard.csproj` | 新写的 WPF 工程文件（`net8.0-windows`）|
+| `SEU_Token_Guard.cs` | 窗口逻辑、Clawd 像素绘制、表情与动画 |
+| `DesktopSupport.cs` | `SystemMonitor` / `PetState`（真实数据源读取）|
+| `Program.cs` | 入口（原文件没有 Main），支持 `--shot` / `--state` |
+| `SEU_Token_Guard.csproj` | WPF 工程（`net8.0-windows`）|
 | `app.manifest` | 高 DPI 感知 |
 | `NuGet.config` | 清空包源（无外部依赖，便于离线构建）|
-| `preview_panel.png` | 离线渲染的验证截图 |
+| `preview_panel.png` / `preview_idle.png` / `preview_error.png` / `preview_stuck.png` | 离线渲染的验证截图 |
+
+## 数据源（实时接入）
+
+`PetState` 每次更新按以下优先级读取（各自带新鲜度校验）：
+
+| 优先级 | 文件 | 写入者 | 新鲜阈值 |
+|---|---|---|---|
+| 1 | `host/daemon-status.json` | `host/nus_client.py` | 8 秒 |
+| 2 | `~/.dsh/deskpet-state.json` | DSH 状态桥插件 | 12 秒 |
+| 3 | `deskpet_state.txt`（key=value）| 旧格式，兜底 | — |
+
+`host/daemon-status.json` 的定位：从 exe 所在目录向上最多 8 层找 `host/daemon-status.json`，
+也可用环境变量 `DESKPET_HOST_DIR` 指定。
+
+| 数据源 state | Progress | 情绪 |
+|---|---|---|
+| `Energetic` / DSH `busy=true` | generating | Energetic（活力）|
+| `Tired` | stuck | Tired（疲惫）|
+| `Anxious` | error | Anxious（焦虑）|
+| `Sleepy` / `Content` / `busy=false` | idle | Content / Sleepy |
+| 数据过期 | idle + FileLive=false | 回落到 CPU/内存规则 |
+
+面板的 **Token** 行显示自蓝牙连接以来的 token（`12.8万` / `1.2亿` 缩写）。
 
 ## 对原代码的修复记录
 
@@ -60,79 +131,17 @@ bin\Release\net8.0-windows\SEU_Token_Guard.exe --shot preview_panel.png panel th
 6. 连续两次 `SetMouth(...)` 重复调用 → 保留三参调用
 7. `RenderTo` 里 `double h` 声明两次 → 保留 `FullH : CollapsedH`
 8. 两处 `Height = PetSize;` 与 `Height = CollapsedH;` 重复 → 保留 `CollapsedH`
-9. 缺少类型 `SystemMonitor`、`PetState` → 新建 `DesktopSupport.cs` 提供最小实现
+9. 缺少类型 `SystemMonitor`、`PetState` → 新建 `DesktopSupport.cs` 提供实现
 
 ## 来源
 
-- 原仓库（Gitee）：<https://gitee.com/xuchanganseu/seu-token-guard-code-library.git>
-- 作者：xuchanganseu
+- 原仓库（Gitee）：<https://gitee.com/xuchanganseu/seu-token-guard-code-library.git>，作者 xuchanganseu
+- Clawd 像素素材：`reference/physics-clawd-pet/skins/clawd/`（MIT，Rami0291）
 - 参考实现：`reference/physics-clawd-pet/`（MIT，TypeScript + Tauri，物理交互参考）
 
 ## 已知限制
 
-- 桌面版与硬件版**尚未共享数据源**：`PetState` 目前只读一个 `deskpet_state.txt`（key=value），
-  需要接入 `host/nus_client.py` 的状态采集逻辑（DSH 插件 / ChatGPT 日志 / I/O 兜底）
 - `SystemMonitor` 用 Win32 的 `GetSystemTimes` / `GlobalMemoryStatusEx`（系统级），不是进程级
-- 实时窗口只做了编译与离线渲染验证，未做真人交互测试
-
-## 数据源（实时接入）
-
-`PetState` 每次更新按以下优先级读取（各自带新鲜度校验）：
-
-| 优先级 | 文件 | 写入者 | 新鲜阈值 |
-|---|---|---|---|
-| 1 | `host/daemon-status.json` | `host/nus_client.py` | 8 秒 |
-| 2 | `~/.dsh/deskpet-state.json` | DSH 状态桥插件 | 12 秒 |
-| 3 | `deskpet_state.txt`（key=value）| 旧格式，兜底 | — |
-
-`host/daemon-status.json` 的定位：从 exe 所在目录向上最多 8 层找 `host/daemon-status.json`，也可用环境变量 `DESKPET_HOST_DIR` 指定。
-
-状态映射：
-
-| 数据源 state | Progress | 情绪 |
-|---|---|---|
-| `Energetic` / DSH `busy=true` | generating | Energetic（活力）|
-| `Tired` | stuck | Tired（疲惫）|
-| `Anxious` | error | Anxious（焦虑）|
-| `Sleepy` / `Content` / `busy=false` | idle | Content / Sleepy |
-| 数据过期 | idle + FileLive=false | 回落到 CPU/内存规则 |
-
-面板新增一行 **Token**：显示自蓝牙连接以来的 token（`12.8万` / `1.2亿` 缩写）。
-
-调试：
-
-```powershell
-# 打印一次实时状态读取结果到文本文件
-bin\Release\net8.0-windows\SEU_Token_Guard.exe --state out.txt
-# 合成数据测试：设置 DESKPET_HOST_DIR 指向含 daemon-status.json 的目录
-```
-
-## 运行注意
-
-本机系统只装了 .NET 7 运行时（无 SDK）。要用工作区里的 .NET 8 运行 exe：
-
-```powershell
-$env:DOTNET_ROOT = 'D:\大肥鱼\.dotnet\sdk'
-bin\Release\net8.0-windows\SEU_Token_Guard.exe
-```
-
-或安装 .NET 8 Desktop Runtime。
-## 双击运行（自包含发布）
-
-系统只装了 .NET 7 运行时，而项目目标是 net8.0；直接双击 `bin\Release\net8.0-windows\SEU_Token_Guard.exe`
-会弹出 **"You must install or update .NET to run this application"**。
-
-解决：使用**自包含发布**版本（把 .NET 8 运行时一起打进去）：
-
-```
-desktop-wpf\publish\win-x64\SEU_Token_Guard.exe      ← 双击这个
-```
-
-生成方式：
-
-```powershell
-& 'D:\大肥鱼\.dotnet\sdk\dotnet.exe' publish -c Release -r win-x64 --self-contained true -o publish\win-x64
-```
-
-也已在 `dist\desktop-pet-win-x64.zip`（67MB）打包好，可直接分发。
-注意 `publish/` 不在 git 里（.gitignore 已忽略），体积约 160MB（展开后）。
+- `Quota`（AI 额度百分比）暂无真实接口，面板显示 `--`
+- 实时窗口本轮只做了离线渲染验证，Clawd 改动的真人交互测试未做
+- 桌面版与硬件版共享 `host/daemon-status.json`，但尚未做统一启动器/托盘
