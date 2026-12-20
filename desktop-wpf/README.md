@@ -11,7 +11,7 @@
 | 编译（net8.0-windows） | ✅ **已通过**：0 警告 0 错误 |
 | 主形象 | ✅ **已改为 Clawd**（16×10 像素网格，矢量矩形） |
 | 表情映射 | ✅ **已实现**：Mood → skin.json 的 faces（含眨眼/泪） |
-| 离线渲染预览 | ✅ **已验证**：`--shot out.png panel <progress>`（见下） |
+| 离线渲染预览 | ✅ **已验证**：`--shot out.png panel <progress>`；播片用 `--clip out.png <name> [frame]` |
 | 实时窗口运行 | ✅ 用户已确认可运行（自包含版）；本轮 Clawd 改动只做了离线验证 |
 | PetState 数据源 | ✅ **已接入**：`host/daemon-status.json` + `~/.dsh/deskpet-state.json`（旧 txt 兜底） |
 
@@ -145,3 +145,30 @@ SEU_Token_Guard.exe --state out.txt
 - `Quota`（AI 额度百分比）暂无真实接口，面板显示 `--`
 - 实时窗口本轮只做了离线渲染验证，Clawd 改动的真人交互测试未做
 - 桌面版与硬件版共享 `host/daemon-status.json`，但尚未做统一启动器/托盘
+
+## Clawd 播片动画（2026-12-20）
+
+从 `reference/physics-clawd-pet` 的演示动画提取，统一成透明底、240×168 的帧序列
+（共 460 帧、约 2MB），放在 `assets/clawd/`，由 `ClipLibrary` 加载、`SEU_Token_Guard.cs`
+按帧延时播放。生成脚本：`scripts/make_desktop_clips.py`。
+
+| 触发 | 播片 |
+|---|---|
+| 按住拖动 | `dangle`（循环）|
+| 松手后在空中 | `tumble`（循环）|
+| 休眠（Sleepy）| `sleep`（循环）|
+| 进入 Anxious 的瞬间 | `zap`（一次性）|
+
+`look` / `jump` / `parachute` / `umbrella` / `ghost` 已生成素材但暂未接入。
+
+离线验证：
+
+```powershell
+SEU_Token_Guard.exe --clip out.png sleep 60
+```
+
+抛掷速度改用参考项目的 `VelocitySampler`（`Physics.cs`，80ms 窗口最小二乘拟合，
+屏幕坐标采样），重力/弹性/摩擦对齐 `params.ts` 的 `DEFAULT_TUNING`
+（gravity 2600、floorRestitution 0.38、floorFriction 0.70）。
+
+素材与许可说明见 `assets/clawd/README.md`（Clawd 形象为同人作品，不属 MIT 范围）。

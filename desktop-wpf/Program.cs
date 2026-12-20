@@ -3,6 +3,7 @@
 // 另支持：
 //   SEU_Token_Guard.exe --shot out.png [panel] [progress]   离线渲染一张预览图
 //   SEU_Token_Guard.exe --state out.txt                     打印一次实时状态读取结果
+//   SEU_Token_Guard.exe --clip out.png <name> [frame]        离线渲染一帧 Clawd 播片
 
 using System;
 using System.IO;
@@ -21,6 +22,15 @@ namespace DeskPet
                 string progress = args.Length > 3 ? args[3] : "thinking";
                 var shot = new DeskPetWindow();
                 shot.RenderPreview(args[1], 42, 61, 82, progress, panel);
+                return;
+            }
+
+            if (args.Length >= 3 && args[0] == "--clip")
+            {
+                int frame = 0;
+                if (args.Length > 3) int.TryParse(args[3], out frame);
+                var clipWin = new DeskPetWindow();
+                clipWin.RenderClipPreview(args[1], args[2], frame);
                 return;
             }
 

@@ -75,8 +75,8 @@ namespace DeskPet
             { "yawn",    new[] { ".....", ".....", ".....", ".....", "KKKKK", ".....", ".....", "....." } },
             { "sleep",   new[] { ".....", ".....", ".....", "K...K", "KK.KK", ".KKK.", ".....", "....." } },
         };
-        const double Pixel = 12;
-        const double PetLeft = 34, PetTop = 44;
+        const double Pixel = 9;
+        const double PetLeft = 58, PetTop = 78;
         static readonly Color ClawdBody = Color.FromRgb(0xD7, 0x77, 0x57);
         string _face = "";
 
@@ -110,6 +110,22 @@ namespace DeskPet
 
         bool _dragging, _moved;
         Point _dragStart, _winStart;
+        bool _airborne;
+        double _throwVx, _throwVy;
+        const double Gravity = 2600.0;      // physics-clawd-pet: DEFAULT_TUNING.gravity
+        const double Bounce = 0.38;         // floorRestitution
+        readonly VelocitySampler _vel = new VelocitySampler(400);
+
+        // Clawd 播片（来自 reference/physics-clawd-pet 的动画 GIF，帧序列）
+        ClipLibrary _clips;
+        Image _clipImage;
+        Clip _clip;
+        string _clipName;
+        int _clipFrame;
+        double _clipTime;
+        bool _clipLoop;
+        bool _procVisible = true;
+        Mood _prevMood = Mood.Content;
 
         public DeskPetWindow()
         {
@@ -180,6 +196,18 @@ namespace DeskPet
             AddPart(3, 8, 1, 2); AddPart(5, 8, 1, 2);
             AddPart(10, 8, 1, 2); AddPart(12, 8, 1, 2);
             ApplyFace("default");
+
+            _clips = new ClipLibrary(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets"));
+            _clipImage = new Image
+            {
+                Width = 240, Height = 168, Stretch = Stretch.Uniform,
+                Visibility = Visibility.Collapsed, IsHitTestVisible = false,
+                SnapsToDevicePixels = true,
+            };
+            Canvas.SetLeft(_clipImage, 10);   // 画布锚点 x=120 -> 角色中心 x=130
+            Canvas.SetTop(_clipImage, 0);     // 画布底边 y=168 = 脚底
+            _stage.Children.Add(_clipImage);
+
             Content = _root;
         }
 
@@ -225,6 +253,8 @@ namespace DeskPet
                             Width = cw, Height = ch,
                             Fill = new SolidColorBrush(color),
                             SnapsToDevicePixels = true,
+                            // 播片期间新生成的表情像素也要隐藏，否则会叠在动画上
+                            Visibility = _procVisible ? Visibility.Visible : Visibility.Collapsed,
                         };
                         Canvas.SetLeft(r, bx + col * cw);
                         Canvas.SetTop(r, by + row * ch);
@@ -466,14 +496,31 @@ namespace DeskPet
             _dragging = true;
             _moved = false;
             _dragStart = e.GetPosition(this);
+            _throwVx = _throwVy = 0;
+            _airborne = false;
             _winStart = new Point(Left, Top);
+            // 轨迹必须用屏幕坐标：窗口跟着鼠标移动，窗口内坐标几乎不变，测不出速度
+            Point sp = ScreenPoint(e);
+            _vel.Clear();
+            _vel.Add(Environment.TickCount, sp.X, sp.Y);
             CaptureMouse();
+        }
+
+        Point ScreenPoint(MouseEventArgs e)
+        {
+            Point p = PointToScreen(e.GetPosition(this));
+            PresentationSource src = PresentationSource.FromVisual(this);
+            if (src != null && src.CompositionTarget != null)
+                p = src.CompositionTarget.TransformFromDevice.Transform(p);
+            return p;
         }
 
         void OnMouseMove(object sender, MouseEventArgs e)
         {
             if (!_dragging || e.LeftButton != MouseButtonState.Pressed) return;
             Point p = e.GetPosition(this);
+            Point sp = ScreenPoint(e);
+            _vel.Add(Environment.TickCount, sp.X, sp.Y);
             double dx = p.X - _dragStart.X;
             double dy = p.Y - _dragStart.Y;
             if (!_moved && (Math.Abs(dx) > 3 || Math.Abs(dy) > 3)) _moved = true;
@@ -490,7 +537,17 @@ namespace DeskPet
             _dragging = false;
             ReleaseMouseCapture();
             if (!_moved) SetPanel(!_panelOpen);
-            else SavePosition();
+            else
+            {
+                double now = Environment.TickCount;
+                double vx, vy;
+                _vel.Velocity(now, 80, out vx, out vy);   // throwWindowMs = 80
+                if (_vel.IdleMs(now) > 100) { vx = 0; vy = 0; }   // 松手前已经停住
+                _throwVx = Math.Max(-2400, Math.Min(2400, vx * 0.95));   // throwMul = 0.95
+                _throwVy = Math.Max(-2400, Math.Min(2400, vy * 0.95));
+                _airborne = Math.Abs(_throwVx) + Math.Abs(_throwVy) > 180;
+                if (!_airborne) SavePosition();
+            }
         }
 
         void SavePosition()
@@ -548,6 +605,32 @@ namespace DeskPet
             if (dt < 0) dt = 0;
             if (dt > 0.25) dt = 0.25;
             _t += dt;
+
+            if (_airborne && !_dragging && !_preview)
+            {
+                Rect work = SystemParameters.WorkArea;
+                _throwVy += Gravity * dt;
+                Left += _throwVx * dt;
+                Top += _throwVy * dt;
+                double right = work.Right - Width;
+                double bottom = work.Bottom - Height;
+                if (Left < work.Left) { Left = work.Left; _throwVx = Math.Abs(_throwVx) * Bounce; }
+                else if (Left > right) { Left = right; _throwVx = -Math.Abs(_throwVx) * Bounce; }
+                if (Top < work.Top) { Top = work.Top; _throwVy = Math.Abs(_throwVy) * Bounce; }
+                else if (Top > bottom)
+                {
+                    Top = bottom;
+                    if (_throwVy > 180) _throwVy = -_throwVy * Bounce;
+                    else _throwVy = 0;
+                    _throwVx *= 0.70;   // physics-clawd-pet: floorFriction
+                }
+                if (Math.Abs(_throwVy) < 8 && Math.Abs(_throwVx) < 8 && Top >= bottom - 0.5)
+                {
+                    _airborne = false;
+                    _throwVx = _throwVy = 0;
+                    SavePosition();
+                }
+            }
 
             // Full-screen windows can steal the topmost slot; take it back a
             // couple of times per second. Cheap and flicker-free.
@@ -660,8 +743,108 @@ namespace DeskPet
             _tToken.Text = "Token\uff1a" + (_preview ? "12.8\u4e07" : FormatTokens(_state.Tokens));
         }
 
+        // ---- Clawd 播片 ----
+        // 拖动 -> dangle；抛出后在空中 -> tumble；休眠 -> sleep；报错瞬间 -> zap
+        void UpdateClipTriggers()
+        {
+            if (_dragging)
+            {
+                PlayClip("dangle", true);
+            }
+            else if (_airborne)
+            {
+                PlayClip("tumble", true);
+            }
+            else
+            {
+                if (_clipName == "dangle" || _clipName == "tumble") StopClip();
+
+                if (_mood == Mood.Sleepy)
+                {
+                    PlayClip("sleep", true);
+                }
+                else
+                {
+                    if (_clipName == "sleep") StopClip();
+                    if (_mood == Mood.Anxious && _prevMood != Mood.Anxious && _clipName == null)
+                        PlayClip("zap", false);
+                }
+            }
+            _prevMood = _mood;
+        }
+
+        void PlayClip(string name, bool loop)
+        {
+            if (_clipName == name) return;
+            if (_clips == null || !_clips.Has(name)) return;
+            Clip c = _clips.Get(name);
+            if (c == null) return;
+
+            _clip = c;
+            _clipName = name;
+            _clipLoop = loop;
+            _clipFrame = 0;
+            _clipTime = 0;
+            _clipImage.Source = c.Frames[0];
+            _clipImage.Visibility = Visibility.Visible;
+            SetProcVisible(false);
+        }
+
+        void StopClip()
+        {
+            if (_clipName == null) return;
+            _clipName = null;
+            _clip = null;
+            _clipImage.Visibility = Visibility.Collapsed;
+            _clipImage.Source = null;
+            SetProcVisible(true);
+        }
+
+        void SetProcVisible(bool visible)
+        {
+            _procVisible = visible;
+            Visibility v = visible ? Visibility.Visible : Visibility.Collapsed;
+            foreach (Rectangle r in _pixelParts) r.Visibility = v;
+        }
+
+        void UpdateClip(double dt)
+        {
+            if (_clip == null) return;
+            _clipTime += dt * 1000.0;
+            while (_clipTime >= _clip.Delays[_clipFrame])
+            {
+                _clipTime -= _clip.Delays[_clipFrame];
+                _clipFrame++;
+                if (_clipFrame >= _clip.Frames.Length)
+                {
+                    if (_clipLoop) _clipFrame = 0;
+                    else { StopClip(); return; }
+                }
+            }
+            _clipImage.Source = _clip.Frames[_clipFrame];
+        }
+
+        // 离线渲染一帧播片，用于验证素材与对齐（--clip out.png name [frame]）
+        public void RenderClipPreview(string path, string name, int frame)
+        {
+            _preview = true;
+            if (_clips == null || !_clips.Has(name)) return;
+            Clip c = _clips.Get(name);
+            if (c == null) return;
+            int i = Math.Max(0, Math.Min(frame, c.Frames.Length - 1));
+            _clipImage.Source = c.Frames[i];
+            _clipImage.Visibility = Visibility.Visible;
+            SetProcVisible(false);
+            _mood = Mood.Content;
+            _t = 0.42;
+            RenderTo(path, false);
+        }
+
         void Animate(double dt)
         {
+            if (!_preview) UpdateClipTriggers();
+            UpdateClip(dt);
+
             double speed = _mood == Mood.Sleepy ? 0.65 : (_mood == Mood.Energetic ? 2.4 : 1.45);
             double amp = _mood == Mood.Sleepy ? 0.025 : 0.045;
             double pulse = Math.Sin(_t * speed * Math.PI);
