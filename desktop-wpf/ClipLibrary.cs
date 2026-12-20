@@ -14,6 +14,7 @@ namespace DeskPet
     {
         public BitmapSource[] Frames;
         public int[] Delays;          // 每帧毫秒
+        public double H = 168;        // 画布高度（默认 168；typing 用 208，向上借用头顶空间）
     }
 
     public class ClipLibrary
@@ -23,6 +24,7 @@ namespace DeskPet
             public string Dir;
             public int Frames;
             public int[] Delays;
+            public double H;
         }
 
         readonly Dictionary<string, Entry> _index = new Dictionary<string, Entry>();
@@ -52,6 +54,7 @@ namespace DeskPet
                             Dir = e.GetProperty("dir").GetString(),
                             Frames = e.GetProperty("frames").GetInt32(),
                             Delays = delays.ToArray(),
+                            H = e.TryGetProperty("h", out JsonElement he) ? he.GetDouble() : 168.0,
                         };
                     }
                 }
@@ -84,7 +87,7 @@ namespace DeskPet
             }
 
             _loadedName = name;
-            _loaded = new Clip { Frames = frames, Delays = e.Delays };
+            _loaded = new Clip { Frames = frames, Delays = e.Delays, H = e.H };
             return _loaded;
         }
     }

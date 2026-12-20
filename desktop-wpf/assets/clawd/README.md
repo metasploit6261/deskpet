@@ -16,6 +16,7 @@
 | `parachute` | `gif/clawd-parachute.gif` | 90 | 4.5s | 降落伞（暂未接入）|
 | `umbrella` | `gif/clawd-umbrella.gif` | 66 | 3.3s | 掏错伞（暂未接入）|
 | `ghost` | `clips/ghost.gif`（CC BY 4.0）| 16 | 2.3s | 彩蛋（暂未接入）|
+| `typing` | `vendor/clawd-gif/clawd-typing.gif`（官方 Clawd）| 45 | 3.15s | **AI 干活时敲电脑**（240×208，循环）|
 
 ## 处理步骤（make_desktop_clips.py）
 
@@ -39,3 +40,6 @@ python scripts/make_desktop_clips.py
 - `ghost` 来自 Clawd 400 by 风花叶，**CC BY 4.0**，需署名
 
 本项目用于校内竞赛（非商用）；如果公开分发或商用，请先确认 Anthropic 的品牌使用规范。
+
+> `typing` 来自 vendor 的官方 Clawd 动画（不入 git 的第三方素材），画布 240×208：
+> 为装下“代码窗口 + 键盘”且不缩小角色，向上借用了窗口头顶的 46px 空间。

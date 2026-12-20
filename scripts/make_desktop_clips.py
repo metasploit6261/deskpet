@@ -47,6 +47,13 @@ SOURCES = {
     "sleep": os.path.join(SRC, "gif", "clawd-sleep.gif"),
     "zap": os.path.join(SRC, "gif", "clawd-zap.gif"),
     "ghost": os.path.join(SRC, "clips", "ghost.gif"),
+    # 官方 clawd-on-desk 的“敲电脑”（代码窗口 + 键盘），来自 vendor（不入 git）
+    "typing": os.path.join(ROOT, "vendor", "clawd-gif", "clawd-typing.gif"),
+}
+
+# 更高的画布（借用窗口头顶空间，避免为了装下道具而把角色缩小）
+CLIP_CANVAS_H = {
+    "typing": 208,
 }
 
 
@@ -190,6 +197,7 @@ def main():
             continue
 
         uw, uh = union[2] - union[0], union[3] - union[1]
+        canvas_h = CLIP_CANVAS_H.get(name, CANVAS_H)
         per_frame_mode = PER_FRAME.get(name)     # None 或 (mode, target_x, target_y)
         target_x = target_y = None
         if per_frame_mode is not None:
@@ -200,11 +208,11 @@ def main():
             ax = ay = 0.0    # 每帧单独算
         elif name == "ghost":
             # 幽灵没有橘色身体：按内容整体适配画布
-            scale = min(CANVAS_W / uw, CANVAS_H / uh)
+            scale = min(CANVAS_W / uw, canvas_h / uh)
             ax, ay = (union[0] + union[2]) / 2.0, union[3]
         else:
             median_char_w = statistics.median(char_boxes) if char_boxes else 144.0
-            scale = min(TARGET_CHAR_W / median_char_w, CANVAS_W / uw, CANVAS_H / uh)
+            scale = min(TARGET_CHAR_W / median_char_w, CANVAS_W / uw, canvas_h / uh)
             # 用橘色身体整体的包围盒做锚点
             ox = oy = 10 ** 9
             ox2 = oy2 = -1
@@ -240,13 +248,13 @@ def main():
             sw = max(1, int(round(rgba.width * scale)))
             sh = max(1, int(round(rgba.height * scale)))
             scaled = rgba.resize((sw, sh), Image.LANCZOS)
-            canvas = Image.new("RGBA", (CANVAS_W, CANVAS_H), (0, 0, 0, 0))
+            canvas = Image.new("RGBA", (CANVAS_W, canvas_h), (0, 0, 0, 0))
             if per_frame_mode is not None:
                 left = int(round(target_x - ax * scale))
                 top = int(round(target_y - ay * scale))
             else:
                 left = int(round(ANCHOR_X - ax * scale))
-                top = int(round(ANCHOR_Y - ay * scale))
+                top = int(round(canvas_h - ay * scale))
             canvas.alpha_composite(scaled, (max(0, left), max(0, top)),
                                    (max(0, -left), max(0, -top)))
             canvas.save(os.path.join(clip_dir, "frame_%03d.png" % i), optimize=True)
@@ -255,7 +263,7 @@ def main():
         manifest["clips"][name] = {
             "dir": name + "/", "frames": len(frames), "delays": delays,
             "source": os.path.relpath(path, ROOT).replace("\\", "/"),
-            "scale": round(scale, 4),
+            "scale": round(scale, 4), "h": canvas_h,
         }
         print("%-10s %3d 帧  scale=%.3f  union=%dx%d" % (name, len(frames), scale, uw, uh))
 

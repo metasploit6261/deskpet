@@ -801,9 +801,14 @@ namespace DeskPet
                 {
                     PlayClip("sleep", true);
                 }
+                else if (_mood == Mood.Energetic)
+                {
+                    // AI 正在干活 → 敲电脑（官方 clawd-typing）
+                    PlayClip("typing", true);
+                }
                 else
                 {
-                    if (_clipName == "sleep") StopClip();
+                    if (_clipName == "sleep" || _clipName == "typing") StopClip();
                     if (_mood == Mood.Anxious && _prevMood != Mood.Anxious && _clipName == null)
                         PlayClip("zap", false);
                 }
@@ -823,6 +828,8 @@ namespace DeskPet
             _clipLoop = loop;
             _clipFrame = 0;
             _clipTime = 0;
+            _clipImage.Height = c.H;
+            Canvas.SetTop(_clipImage, 168 - c.H);   // 画布底边对齐脚底
             _clipImage.Source = c.Frames[0];
             _clipImage.Visibility = Visibility.Visible;
             SetProcVisible(false);
@@ -870,6 +877,8 @@ namespace DeskPet
             Clip c = _clips.Get(name);
             if (c == null) return;
             int i = Math.Max(0, Math.Min(frame, c.Frames.Length - 1));
+            _clipImage.Height = c.H;
+            Canvas.SetTop(_clipImage, 168 - c.H);
             _clipImage.Source = c.Frames[i];
             _clipImage.Visibility = Visibility.Visible;
             SetProcVisible(false);

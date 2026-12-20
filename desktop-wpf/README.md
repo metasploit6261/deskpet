@@ -158,8 +158,9 @@ SEU_Token_Guard.exe --state out.txt
 | 松手后在空中 | `tumble`（循环）|
 | 休眠（Sleepy）| `sleep`（循环）|
 | 进入 Anxious 的瞬间 | `zap`（一次性）|
+| AI 干活（Energetic） | `typing`（敲电脑，循环；240×208 画布）|
 
-`look` / `jump` / `parachute` / `umbrella` / `ghost` 已生成素材但暂未接入。
+`look` / `jump` / `parachute` / `umbrella` / `ghost` 已生成素材但暂未接入；`typing` 用于 AI 干活状态。
 
 离线验证：
 
