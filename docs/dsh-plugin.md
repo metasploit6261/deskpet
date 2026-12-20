@@ -1,5 +1,16 @@
 # DSH 状态桥插件（@local/deskpet-bridge）
 
+## 板端授权排障
+
+审批默认等待守护进程确认接收 5 秒，等待板端答复 30 秒；可用 `DESKPET_APPROVAL_SEEN_MS` 与
+`DESKPET_APPROVAL_TIMEOUT_MS` 调整（下限分别为 3 秒和 20 秒）。仅收到匹配请求 ID 的明确
+`allow` 才返回 `allowed-once`，明确 `deny` 才返回 `rejected`；超时、取消或文件异常仍回到
+原 GUI 应答链路。
+
+守护进程把请求接收与板端回执追加到 `~/.dsh/deskpet-approval.log`，每行含时间、请求 ID、事件和工具/决定。
+排查时用同一个 ID 比较日志、守护进程的「板子审批: 允许/拒绝」输出与 Harness 最终结果。
+板端串口同时打印触摸原始坐标、rotation(3) 映射坐标和最终 allow/deny；先校准四角，再验证 YES 位于显示坐标右半边。
+
 桌宠需要知道「AI 现在是不是在干活」。靠轮询会话文件只能推断（10 秒窗口、会抖），
 所以做了一个 DSH 插件，直接订阅 agent 事件，把状态写到一个小文件。
 

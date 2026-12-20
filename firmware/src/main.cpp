@@ -610,6 +610,19 @@ static void redrawCurrentScreen() {
 static bool screenOn = true;
 static bool softOff  = false;    // 软关机：只关屏，MCU/BLE 仍运行，按 BOOT 唤醒
 static uint32_t lastActiveMs = 0;
+static volatile bool approvalWakeRequested = false;
+// CST816 原始坐标按竖屏 170x320；TFT rotation(3) 显示坐标为横屏 320x170.
+// 若具体批次触摸方向相反，可独立翻转轴，映射只在此 helper 中处理。
+static constexpr bool TOUCH_ROT3_MIRROR_X = false;
+static constexpr bool TOUCH_ROT3_MIRROR_Y = false;
+static void mapTouchToDisplay(int rawX, int rawY, int &x, int &y) {
+    x = rawY;
+    y = 319 - rawX;
+    if (TOUCH_ROT3_MIRROR_X) x = 319 - x;
+    if (TOUCH_ROT3_MIRROR_Y) y = 169 - y;
+    x = constrain(x, 0, 319);
+    y = constrain(y, 0, 169);
+}
 
 static void toggleScreen() {
     screenIdx = (screenIdx + 1) % 2;
@@ -788,7 +801,9 @@ class RxCallbacks : public BLECharacteristicCallbacks {
         }
 
         if (jsonLong(v, "ap", n)) {
+            bool wasApproving = pet.approving;
             pet.approving = (n == 1);
+            if (pet.approving && !wasApproving) approvalWakeRequested = true;
             if (!pet.approving) { pet.approvalId = ""; pet.approvalTool = ""; }
         }
         if (jsonStr(v, "ai", s)) pet.approvalId = s;
@@ -902,8 +917,13 @@ void loop() {
         uint8_t n = touch.getPointNum();
         if (n > 0) {
             TP_Point p = touch.getPoint(0);
-            tx = p.x;
-            ty = p.y;
+            const int rawX = p.x, rawY = p.y;
+            mapTouchToDisplay(rawX, rawY, tx, ty);
+            static uint32_t lastTouchLog = 0;
+            if (millis() - lastTouchLog > 100) {
+                lastTouchLog = millis();
+                Serial.printf("[touch] raw=(%d,%d) display=(%d,%d)\n", rawX, rawY, tx, ty);
+            }
             touched = true;
             const bool touchEdge = !touchWasDown;
             touchWasDown = true;
@@ -911,7 +931,8 @@ void loop() {
             lastTouch = millis();
             lastActiveMs = millis();
             awakeUntilMs = millis() + 5000;    // 摸一下就算"醒着"，5 秒内不趴回去
-            if (!screenOn && !softOff) {
+            if (!screenOn && (!softOff || pet.approving)) {
+                if (pet.approving) softOff = false;
                 wakeScreen();          // 软关机时不响应触摸，只按 BOOT 醒
                 wokeByTouch = true;    // 这一下只负责"亮屏"
                 // 一次点击会在多次循环里都报触摸事件，唤醒后要把这一整段都忽略掉
@@ -926,6 +947,17 @@ void loop() {
         touchWasDown = false;
         previousTouchX = -1;
         pettingActive = false;
+    }
+
+    // BLE callback only requests this transition; screen work remains on loop().
+    if (approvalWakeRequested) {
+        approvalWakeRequested = false;
+        softOff = false;
+        screenIdx = 0;
+        lastActiveMs = millis();
+        if (!screenOn) wakeScreen();
+        else redrawCurrentScreen();
+        Serial.println("[approval] screen forced on; pet page selected");
     }
 
     // ---- AI 干活 / 出错时把屏幕叫醒（软关机时不打扰）----
@@ -981,7 +1013,7 @@ void loop() {
                      (millis() - pet.lastPacketMs > 30000UL);
 
         // ---- 宠物界面：形象动画 ----
-        if (touched && !wokeByTouch && millis() > ignoreTouchUntil) {
+        if (touched && (pet.approving || (!wokeByTouch && millis() > ignoreTouchUntil))) {
             const bool overHead = tx >= PST_OX + 12 && tx <= PST_OX + PST_W - 12 &&
                                   ty >= PST_OY + 4 && ty <= PST_OY + 42;
             const int dx = previousTouchX >= 0 ? abs(tx - previousTouchX) : 0;
@@ -1002,6 +1034,8 @@ void loop() {
             if (pet.approving) {
                 // 授权：左半屏拒绝，右半屏允许（模态，优先于其它触摸行为）
                 const bool allow = (tx >= 160);
+                Serial.printf("[approval] touch display=(%d,%d) decision=%s id=%s\n",
+                              tx, ty, allow ? "allow" : "deny", pet.approvalId.c_str());
                 char ev[128];
                 snprintf(ev, sizeof(ev),
                          "{\"v\":1,\"evt\":\"approval\",\"id\":\"%s\",\"ok\":%d}",

@@ -24,8 +24,9 @@ const EVENT_LOG = path.join(HOME_DIR, 'deskpet-events.log')
 const APPROVAL_FILE = path.join(HOME_DIR, 'deskpet-approval.json')
 const APPROVAL_ANSWER = path.join(HOME_DIR, 'deskpet-approval-answer.json')
 const APPROVAL_SEEN = path.join(HOME_DIR, 'deskpet-approval-seen.json')   // 守护进程已收到请求的标记
-const APPROVAL_SEEN_MS = 3000      // 3 秒内没人来取，就直接交回 GUI
-const APPROVAL_TIMEOUT_MS = 20000   // 板子 20 秒内没回应 → 交回 GUI 的应答者
+const APPROVAL_AUDIT = path.join(HOME_DIR, 'deskpet-approval.log')
+const APPROVAL_SEEN_MS = Math.max(3000, Number(process.env.DESKPET_APPROVAL_SEEN_MS) || 5000)
+const APPROVAL_TIMEOUT_MS = Math.max(20000, Number(process.env.DESKPET_APPROVAL_TIMEOUT_MS) || 30000)
 const APPROVAL_POLL_MS = 120
 
 const IDLE_GRACE_MS = 10000     // 普通事件（start/chunk）后 10 秒没新事件才判空闲：盖住思考停顿
@@ -105,6 +106,13 @@ function writeJsonAtomic(file, payload) {
     }
 }
 
+function approvalAudit(id, event, detail = '') {
+  try {
+    fs.appendFileSync(APPROVAL_AUDIT,
+      `${new Date().toISOString()}\tid=${String(id)}\tevent=${event}\t${String(detail).replace(/[\r\n\t]/g, ' ')}\n`, 'utf8')
+  } catch { /* audit logging must never change approval behavior */ }
+}
+
 /**
  * 板子审批：问板子要不要放行，超时就把问题交回原来的应答者。
  *
@@ -136,6 +144,7 @@ async function askBoard(req, next) {
         await new Promise(r => setTimeout(r, 100))
     }
     if (!seen) {
+        approvalAudit(id, 'seen-timeout')
         try { fs.rmSync(APPROVAL_FILE, { force: true }) } catch { }
         return next()
     }
@@ -149,12 +158,15 @@ async function askBoard(req, next) {
                 const ans = JSON.parse(fs.readFileSync(APPROVAL_ANSWER, 'utf8'))
                 if (ans && ans.id === id && (ans.decision === 'allow' || ans.decision === 'deny')) {
                     decision = ans.decision
+                    approvalAudit(id, `resolved-${decision}`)
                     break
                 }
             } catch { /* 还没答复 */ }
             await new Promise(r => setTimeout(r, APPROVAL_POLL_MS))
         }
     } catch { /* 读失败按超时处理 */ }
+
+    if (!decision) approvalAudit(id, req.signal && req.signal.aborted ? 'cancelled-fallback' : 'answer-timeout')
 
     try { fs.rmSync(APPROVAL_FILE, { force: true }) } catch { }
     try { fs.rmSync(APPROVAL_ANSWER, { force: true }) } catch { }

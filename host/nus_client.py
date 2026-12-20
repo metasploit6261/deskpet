@@ -48,6 +48,19 @@ DESKPET_STATE_FILE = os.path.expanduser("~/.dsh/deskpet-state.json")
 DESKPET_APPROVAL = os.path.expanduser("~/.dsh/deskpet-approval.json")
 DESKPET_APPROVAL_ANSWER = os.path.expanduser("~/.dsh/deskpet-approval-answer.json")
 DESKPET_APPROVAL_SEEN = os.path.expanduser("~/.dsh/deskpet-approval-seen.json")
+DESKPET_APPROVAL_LOG = os.path.expanduser("~/.dsh/deskpet-approval.log")
+_approval_logged_ids = set()
+
+
+def approval_log(event: str, req_id: str, detail: str = "") -> None:
+    """Append a timestamped audit line without affecting the approval path."""
+    try:
+        os.makedirs(os.path.dirname(DESKPET_APPROVAL_LOG), exist_ok=True)
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        with open(DESKPET_APPROVAL_LOG, "a", encoding="utf-8") as fp:
+            fp.write(f"{stamp}\tid={req_id}\tevent={event}\t{detail}\n")
+    except Exception:
+        pass
 DSH_USAGE_FILE = os.path.expanduser("~/.dsh/.dshw-usage.json")   # DSH 自己的用量账本
 DESKPET_STATE_MAX_AGE = 25.0   # 状态文件多久没刷新就认为插件没在跑
 IDLE_SLEEP_AFTER = 90.0   # 连续多少秒没有任何活动才进入 Sleepy
@@ -233,7 +246,15 @@ def pending_approval():
             data = json.load(fp)
         # 超过 30 秒的旧请求不再展示（大概率插件已经超时收回了）
         if time.time() * 1000.0 - float(data.get("ts", 0)) > 30000:
+            rid = str(data.get("id", ""))
+            if rid and rid not in _approval_logged_ids:
+                approval_log("expired-before-board", rid)
+                _approval_logged_ids.add(rid)
             return None
+        rid = str(data.get("id", ""))
+        if rid and rid not in _approval_logged_ids:
+            approval_log("request-seen-by-daemon", rid, str(data.get("tool", "")))
+            _approval_logged_ids.add(rid)
         # 标记"我收到了"：插件据此确认有人在收，否则它 3 秒后就交回 GUI
         try:
             with open(DESKPET_APPROVAL_SEEN, "w", encoding="utf-8") as fp:
@@ -253,6 +274,7 @@ def answer_approval(req_id: str, allow: bool) -> None:
             json.dump({"id": req_id, "decision": "allow" if allow else "deny",
                        "ts": int(time.time() * 1000)}, fp)
         os.replace(tmp, DESKPET_APPROVAL_ANSWER)
+        approval_log("board-answer", req_id, "allow" if allow else "deny")
     except Exception:
         pass
 
