@@ -1,0 +1,24 @@
+node_modules/
+artifacts/
+dist/
+# 宣传视频（不开源）
+promo.html
+promo-dsh.html
+src/promo/
+scripts/render-promo.mjs
+vite.promo.config.ts
+dist-promo/
+src-tauri/target/
+src-tauri/gen/schemas/
+# 由 scripts/make-icon.mjs 生成，`npm run icon` 会重新生成
+app-icon.png
+*.log
+artifacts/preview-browser/
+# macOS Finder
+.DS_Store
+# Codex 本地环境
+.claude
+.codex/
+# graph-workflow 的重建目录和中间产物
+_gw-*/
+rebuild/

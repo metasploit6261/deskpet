@@ -1,0 +1,176 @@
+/* 小助手。共用的颜色、控件和网格在 ui/base.css。 */
+@import '../ui/base.css';
+
+.tab-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.tab-bar .tabs.track { flex: 1; min-width: 0; border-bottom: 0; }
+.tab-bar .tabs button { white-space: nowrap; }
+button.quiet { flex: none; padding: 0; border: 0; font: var(--type-note); color: var(--note); }
+button.quiet:hover:not(:disabled) { color: var(--amber); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
+section { display: flex; flex-direction: column; gap: var(--space-2); }
+
+/* 四阵营联动状态矩阵 */
+.cc-matrix {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.cc-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  height: 36px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--rule);
+  background: var(--panel);
+  text-align: left;
+}
+.cc-card[aria-pressed='true'] {
+  border-color: var(--amber);
+  background: var(--amber-soft);
+}
+.cc-card-name {
+  min-width: 0;
+  font: var(--type-head);
+  color: var(--bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cc-card-badge {
+  flex: none;
+  font: var(--type-label);
+  color: var(--muted);
+}
+.cc-card-badge.on { color: var(--green); }
+.cc-card-badge.active { color: var(--amber); }
+.cc-card-badge.err { color: var(--red); }
+.session-tag {
+  margin-right: var(--space-1);
+  font: var(--type-label);
+  color: var(--amber);
+}
+
+/* 压线标题的盒子，和调教面板的参数分组同一个样子 */
+.box { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); padding: 0 var(--space-3) var(--space-3); border: 1px solid var(--rule); }
+.box > h2 {
+  align-self: flex-start;
+  max-width: 100%;
+  min-height: 24px;
+  margin: -13px 0 0 calc(-1 * var(--space-1));
+  padding: 0 var(--space-1);
+  background: var(--bg);
+  font: var(--type-head);
+  line-height: 24px;
+  color: var(--bright);
+}
+.switch { display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; }
+
+/* 表单和按钮 */
+.add-row { margin: 0; }
+.row-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.row-actions button { height: auto; min-height: var(--control); white-space: normal; }
+
+/* 设置行：说明在左，数值和单位各占固定的一栏 */
+.settings { display: flex; flex-direction: column; margin: 0 calc(-1 * var(--space-3)); }
+.box > .settings:last-child, .box > .settings:has(+ .hint:empty:last-child) { margin-bottom: calc(-1 * var(--space-3)); }
+.settings > label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px 32px;
+  column-gap: var(--space-2);
+  align-items: center;
+  min-height: 40px;
+  padding: var(--space-2) var(--space-3);
+  line-height: 16px;
+}
+.settings > label + label { border-top: 1px dashed var(--line); }
+.settings > label > span:last-child:not(:first-child) { color: var(--note); }
+.settings > label > select { grid-column: 2 / -1; }
+.settings input[type='number'], .settings select { height: 24px; }
+.settings input[type='number'] { padding: 0 var(--space-1); }
+.settings > .switch { grid-template-columns: minmax(0, 1fr) 16px; }
+.settings > .switch > input { grid-column: 2; grid-row: 1; }
+.settings > .switch > span { grid-column: 1; grid-row: 1; color: var(--fg) !important; }
+
+/* 列表 */
+.list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.list:empty { display: none; }
+.box > .list { margin: 0 calc(-1 * var(--space-3)); }
+.list li { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; }
+.box > .list li { padding-inline: var(--space-3); }
+.list li + li { border-top: 1px dashed var(--line); }
+.list .grow { flex: 1; min-width: 0; }
+
+.icon-btn { flex: none; width: 24px; height: 24px; padding: 0; border-color: transparent; color: var(--note); font: 400 16px/1 var(--font-mono); }
+.icon-btn:hover:not(:disabled) { border-color: var(--red); color: var(--red); }
+
+/* 待办：第一行勾选、内容、删除；第二行截止时间，和内容左对齐 */
+.list li.todo {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 24px;
+  grid-template-areas: 'check text del' '. due .';
+  gap: var(--space-1) var(--space-2);
+}
+.todo > input[type='checkbox'] { grid-area: check; }
+.todo > .grow { grid-area: text; }
+.todo > .icon-btn { grid-area: del; }
+.todo .todo-text, .todo .due { height: 24px; padding: 0 var(--space-1); border-color: transparent; }
+.todo .todo-text:hover, .todo .todo-text:focus, .todo .due:hover, .todo .due:focus { border-color: var(--rule); }
+.todo .due { grid-area: due; justify-self: start; width: auto; max-width: 100%; font: var(--type-data); color: var(--note); }
+.todo .due.overdue { border-color: var(--red); color: var(--red); }
+/* 没设截止时间的框淡一点，鼠标移上去才看清 */
+.todo .due.unset { opacity: 0.4; }
+.todo:hover .due.unset, .todo .due.unset:focus { opacity: 1; }
+.done .todo-text { color: var(--muted); text-decoration: line-through; }
+
+/* 已完成：收起时只剩一条线 */
+.done-box { margin-top: var(--space-3); border-top: 1px solid var(--rule); }
+.done-box summary {
+  width: fit-content;
+  max-width: 100%;
+  height: 24px;
+  margin: -13px 0 var(--space-1) var(--space-2);
+  padding: 0 var(--space-1);
+  background: var(--bg);
+  font: var(--type-head);
+  line-height: 24px;
+  color: var(--bright);
+  list-style: none;
+  cursor: pointer;
+}
+.done-box summary::-webkit-details-marker { display: none; }
+.done-box summary::before { content: '+'; margin-right: var(--space-1); font: var(--type-label); color: var(--muted); }
+.done-box[open] summary::before { content: '\2212'; }
+.done-box summary:hover { color: var(--amber); }
+.done-box #clearDone { margin-top: var(--space-2); padding-inline: var(--space-2); }
+
+/* 日历来源和会话 */
+.source-name { font-weight: 700; color: var(--bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-target { font: var(--type-note); color: var(--note); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-status { font: var(--type-note); }
+.source-status.ok, .cc-state.ok { color: var(--green); }
+.source-status.err, .cc-state.err { color: var(--red); }
+.session-mood { flex: none; max-width: 45%; font: var(--type-note); color: var(--note); text-align: right; }
+
+/* 日程 */
+.day { margin-top: var(--space-3); font: 700 12px/16px var(--font-sans); color: var(--bright); }
+.day:first-child { margin-top: 0; }
+.event { display: grid; grid-template-columns: 92px minmax(0, 1fr); column-gap: var(--space-2); padding: var(--space-1) 0; }
+.event time { font: var(--type-data); line-height: 20px; color: var(--note); }
+.event .where { color: var(--note); }
+
+.empty, .hint { font: var(--type-note); color: var(--note); }
+.empty { margin: var(--space-1) 0; }
+.hint:empty { display: none; }
+.cc-state { line-height: 20px; }
+
+.note { flex: none; font: var(--type-note); color: var(--note); overflow-wrap: anywhere; }
+.note:not(:empty) { padding: var(--space-2) var(--space-4); border-top: 1px dashed var(--line); }

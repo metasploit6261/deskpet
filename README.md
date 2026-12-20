@@ -15,6 +15,7 @@
 | `host/` | PC 端 Python 程序：`nus_client.py` 蓝牙守护进程、`codex_source.py` ChatGPT 日志源、`ai_apps.py` 进程 I/O 兜底、`ai_proxy.py` 用量代理、`doctor.py` 链路体检、`gpt_quota.py` 额度查询 |
 | `dsh-plugin/` | DeepSeek Harness 状态桥插件（订阅 agent 事件 → 写状态文件；同时实现板端授权） |
 | `desktop-wpf/` | Windows 桌面版桌宠（C# WPF，单个 `SEU_Token_Guard.cs`；来自 Gitee 仓库） |
+| `reference/` | 参考仓库 physics-clawd-pet（MIT，含源码与 UI 素材，见 `reference/README.md`） |
 | `poster/` | 易拉宝源文件（HTML + CSS，80×180cm）与导出的 PDF |
 | `docs/` | `project-brief.md` 项目简介、`team-plan.md` 角色与协议、`dsh-plugin.md` 插件说明、`bringup-log.md` 踩坑记录 |
 | `scripts/` | 素材生成脚本（GIF → 固件帧、字形点阵等） |
