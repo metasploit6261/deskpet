@@ -117,3 +117,22 @@ bin\Release\net8.0-windows\SEU_Token_Guard.exe
 ```
 
 或安装 .NET 8 Desktop Runtime。
+## 双击运行（自包含发布）
+
+系统只装了 .NET 7 运行时，而项目目标是 net8.0；直接双击 `bin\Release\net8.0-windows\SEU_Token_Guard.exe`
+会弹出 **"You must install or update .NET to run this application"**。
+
+解决：使用**自包含发布**版本（把 .NET 8 运行时一起打进去）：
+
+```
+desktop-wpf\publish\win-x64\SEU_Token_Guard.exe      ← 双击这个
+```
+
+生成方式：
+
+```powershell
+& 'D:\大肥鱼\.dotnet\sdk\dotnet.exe' publish -c Release -r win-x64 --self-contained true -o publish\win-x64
+```
+
+也已在 `dist\desktop-pet-win-x64.zip`（67MB）打包好，可直接分发。
+注意 `publish/` 不在 git 里（.gitignore 已忽略），体积约 160MB（展开后）。

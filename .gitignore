@@ -40,3 +40,4 @@ dist/
 # .NET 构建产物 desktop-wpf/bin desktop-wpf/obj
 desktop-wpf/bin/
 desktop-wpf/obj/
+desktop-wpf/publish/
