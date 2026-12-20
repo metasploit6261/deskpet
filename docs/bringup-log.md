@@ -184,9 +184,13 @@
 
 - 先用同一条审批 ID 对照 `~/.dsh/deskpet-approval.log`、守护进程控制台和 DSH 结果，区分板端未触达、回执未写入、插件超时回退。
 - T-Display-S3 示例只对显示调用 `tft.setRotation(3)`；TouchLib 的 CST816 `getPoint()` 返回触摸芯片寄存器原始坐标。CST Self 驱动只对 rotation 1 交换轴，rotation 3 不做显示坐标映射。
-- 当前统一 helper 按原始竖屏 170×320 映射到 rotation 3 的横屏 320×170：`displayX=rawY`、`displayY=319-rawX`。该公式需用屏幕四角实际触摸验证；若批次方向相反，只调整 helper 顶部的镜像常量，不要在业务命中判断处补镜像。
+- 当前统一 helper 按 rotation 3 的横屏 320×170 映射：~~`displayX=rawY`、`displayY=319-rawX`~~ → **实机校准后改为 `displayX=319-rawY`、`displayY=rawX`**。
+  2026-12-20 实测（点右侧 YES，按钮区 x=162..320, y=84..140）：
+  `raw=(118,97)` → 旧公式 `display=(97,169)` → deny；新公式 `display=(222,118)` → allow。
+  `raw=(121,88)` → 旧公式 `display=(88,169)` → deny；新公式 `display=(231,121)` → allow。
+  若换批次方向相反，只调整 helper 顶部的镜像常量，不要在业务命中判断处补镜像。
 - 审批是模态操作：新请求强制切到宠物屏并亮屏；审批期间第一次触摸直接回答，不受普通唤醒触摸抑制窗口影响。
-- 串口 `[touch] raw=(...) display=(...)` 与 `[approval] ... decision=...` 可帮助确认 YES 右半屏是否映射为 `x>=160`。本次改动尚未实机验证，烧录后必须做四角坐标和实际审批验证。
+- 串口 `[touch] raw=(...) display=(...)` 与 `[approval] ... decision=...` 可帮助确认 YES 右半屏是否映射为 `x>=160`。已用上述实机数据校准过一次；再换屏幕/批次时需重新验证。
 
 ## 6. 参考
 

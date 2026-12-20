@@ -611,13 +611,16 @@ static bool screenOn = true;
 static bool softOff  = false;    // 软关机：只关屏，MCU/BLE 仍运行，按 BOOT 唤醒
 static uint32_t lastActiveMs = 0;
 static volatile bool approvalWakeRequested = false;
-// CST816 原始坐标按竖屏 170x320；TFT rotation(3) 显示坐标为横屏 320x170.
-// 若具体批次触摸方向相反，可独立翻转轴，映射只在此 helper 中处理。
+// TFT rotation(3) 横屏 320x170 下的触摸坐标映射。
+// 2026-12-20 实机校准：点屏幕右侧 YES（按钮区 x=162..320, y=84..140）
+//   CST816 raw=(118,97) → display=(222,118)   allow
+//   CST816 raw=(121,88) → display=(231,121)   allow
+// 结论：x = 319 - rawY，y = rawX。
 static constexpr bool TOUCH_ROT3_MIRROR_X = false;
 static constexpr bool TOUCH_ROT3_MIRROR_Y = false;
 static void mapTouchToDisplay(int rawX, int rawY, int &x, int &y) {
-    x = rawY;
-    y = 319 - rawX;
+    x = 319 - rawY;
+    y = rawX;
     if (TOUCH_ROT3_MIRROR_X) x = 319 - x;
     if (TOUCH_ROT3_MIRROR_Y) y = 169 - y;
     x = constrain(x, 0, 319);
