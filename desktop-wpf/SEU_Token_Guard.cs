@@ -36,9 +36,9 @@ namespace DeskPet
         const double PetSize = 260;           // stage box (body area)
         const double Head = 46;               // headroom so a stretch is not clipped
         const double CollapsedH = PetSize + Head;
-        const double PanelW = 236, PanelH = 122;
+        const double PanelW = 236, PanelH = 144;
         const double PanelX = 12, PanelY = 264 + Head;
-        const double FullH = 394 + Head;
+        const double FullH = 416 + Head;
 
         SystemMonitor _sys = new SystemMonitor();
         PetState _state = new PetState();
@@ -64,7 +64,7 @@ namespace DeskPet
         TranslateTransform _footLPush, _footRPush;
 
         Border _panel;
-        TextBlock _tMood, _tQuota, _tCpu, _tMem, _tAgent;
+        TextBlock _tMood, _tQuota, _tCpu, _tMem, _tAgent, _tToken;
         Rectangle _fQuota, _fCpu, _fMem;
         const double BarW = 108;
         bool _panelOpen;
@@ -97,6 +97,7 @@ namespace DeskPet
         public DeskPetWindow()
         {
             _statePath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "deskpet_state.txt");
+            PetState.SetBaseDirectory(AppDomain.CurrentDomain.BaseDirectory);
 
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -316,8 +317,11 @@ namespace DeskPet
             p.Children.Add(_tCpu);
             p.Children.Add(_tMem);
 
-            _tAgent = Label(12, 102, 212, 11, dim, TextAlignment.Left);
+            _tAgent = Label(12, 122, 212, 11, dim, TextAlignment.Left);
             p.Children.Add(_tAgent);
+
+            _tToken = Label(12, 106, 212, 11, dim, TextAlignment.Left);
+            p.Children.Add(_tToken);
 
             _panel.Child = p;
             _root.Children.Add(_panel);
@@ -560,7 +564,9 @@ namespace DeskPet
             if (_sleeping) return Mood.Sleepy;
             if (_state.AgentError || Progress == "error") return Mood.Anxious;
             if (Progress == "stuck") return Mood.Tired;
-            if (Quota < 20) return Mood.Tired;
+            // 真实数据源：AI 正在生成 / 思考 → 活力状态
+            if (Progress == "generating" || Progress == "thinking") return Mood.Energetic;
+            if (Quota >= 0 && Quota < 20) return Mood.Tired;
             if (Cpu > 88) return Mood.Anxious;
             if (Quota > 70 && Cpu < 80) return Mood.Energetic;
             return Mood.Content;
@@ -588,6 +594,14 @@ namespace DeskPet
             bar.Fill = new SolidColorBrush(Level(v));
         }
 
+        static string FormatTokens(long v)
+        {
+            if (v < 0) return "--";
+            if (v >= 100000000L) return (v / 1e8).ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + "\u4ebf";
+            if (v >= 10000L) return (v / 1e4).ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + "\u4e07";
+            return v.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         string MoodText()
         {
             switch (_mood)
@@ -603,10 +617,10 @@ namespace DeskPet
         void UpdatePanel()
         {
             _tMood.Text = MoodText();
-            _tQuota.Text = string.Format("{0:F0}%", Quota);
+            _tQuota.Text = Quota < 0 ? "--" : string.Format("{0:F0}%", Quota);
             _tCpu.Text = string.Format("{0:F0}%", Cpu);
             _tMem.Text = string.Format("{0:F0}%", Mem);
-            SetBar(_fQuota, Quota);
+            SetBar(_fQuota, Quota < 0 ? 0 : Quota);
             SetBar(_fCpu, Cpu);
             SetBar(_fMem, Mem);
 
@@ -621,6 +635,7 @@ namespace DeskPet
                 default: prog = Progress; break;
             }
             _tAgent.Text = "Agent\uff1a" + prog + (_state.FileLive && !_preview ? "\uff08\u5b9e\u65f6\uff09" : "\uff08\u6f14\u793a\uff09");
+            _tToken.Text = "Token\uff1a" + (_preview ? "12.8\u4e07" : FormatTokens(_state.Tokens));
         }
 
         void SetMouth(double smile, double squiggle)

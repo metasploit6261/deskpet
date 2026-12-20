@@ -10,7 +10,7 @@
 | 编译（net8.0-windows） | ✅ **已通过**：0 警告 0 错误 |
 | 离线渲染预览 | ✅ **已验证**：`SEU_Token_Guard.exe --shot out.png panel` 产出 `preview_panel.png` |
 | 实时窗口运行 | ⏳ 未在本机实际运行观察（需桌面会话） |
-| PetState 数据源 | ⏳ 仅读取 `deskpet_state.txt`（key=value），尚未接入 `host/` |
+| PetState 数据源 | ✅ **已接入**：`host/daemon-status.json` + `~/.dsh/deskpet-state.json`（旧 txt 作兜底）|
 
 ## 怎么构建
 
@@ -74,3 +74,46 @@ bin\Release\net8.0-windows\SEU_Token_Guard.exe --shot preview_panel.png panel th
   需要接入 `host/nus_client.py` 的状态采集逻辑（DSH 插件 / ChatGPT 日志 / I/O 兜底）
 - `SystemMonitor` 用 Win32 的 `GetSystemTimes` / `GlobalMemoryStatusEx`（系统级），不是进程级
 - 实时窗口只做了编译与离线渲染验证，未做真人交互测试
+
+## 数据源（实时接入）
+
+`PetState` 每次更新按以下优先级读取（各自带新鲜度校验）：
+
+| 优先级 | 文件 | 写入者 | 新鲜阈值 |
+|---|---|---|---|
+| 1 | `host/daemon-status.json` | `host/nus_client.py` | 8 秒 |
+| 2 | `~/.dsh/deskpet-state.json` | DSH 状态桥插件 | 12 秒 |
+| 3 | `deskpet_state.txt`（key=value）| 旧格式，兜底 | — |
+
+`host/daemon-status.json` 的定位：从 exe 所在目录向上最多 8 层找 `host/daemon-status.json`，也可用环境变量 `DESKPET_HOST_DIR` 指定。
+
+状态映射：
+
+| 数据源 state | Progress | 情绪 |
+|---|---|---|
+| `Energetic` / DSH `busy=true` | generating | Energetic（活力）|
+| `Tired` | stuck | Tired（疲惫）|
+| `Anxious` | error | Anxious（焦虑）|
+| `Sleepy` / `Content` / `busy=false` | idle | Content / Sleepy |
+| 数据过期 | idle + FileLive=false | 回落到 CPU/内存规则 |
+
+面板新增一行 **Token**：显示自蓝牙连接以来的 token（`12.8万` / `1.2亿` 缩写）。
+
+调试：
+
+```powershell
+# 打印一次实时状态读取结果到文本文件
+bin\Release\net8.0-windows\SEU_Token_Guard.exe --state out.txt
+# 合成数据测试：设置 DESKPET_HOST_DIR 指向含 daemon-status.json 的目录
+```
+
+## 运行注意
+
+本机系统只装了 .NET 7 运行时（无 SDK）。要用工作区里的 .NET 8 运行 exe：
+
+```powershell
+$env:DOTNET_ROOT = 'D:\大肥鱼\.dotnet\sdk'
+bin\Release\net8.0-windows\SEU_Token_Guard.exe
+```
+
+或安装 .NET 8 Desktop Runtime。
