@@ -895,9 +895,20 @@ namespace DeskPet
             double speed = _mood == Mood.Sleepy ? 0.65 : (_mood == Mood.Energetic ? 2.4 : 1.45);
             double amp = _mood == Mood.Sleepy ? 0.025 : 0.045;
             double pulse = Math.Sin(_t * speed * Math.PI);
-            _breath.ScaleY = 1 + pulse * amp;
-            _breath.ScaleX = 1 - pulse * amp * 0.35;
-            _bob.Y = Math.Sin(_t * speed * 1.1 * Math.PI) * (_mood == Mood.Sleepy ? 1 : 3);
+            bool clipActive = _clip != null;
+            if (clipActive)
+            {
+                // 播片自带动作，整张 stage 不再呼吸/上下浮动（否则敲电脑时电脑会跟着漂）
+                _breath.ScaleY = 1;
+                _breath.ScaleX = 1;
+                _bob.Y = 0;
+            }
+            else
+            {
+                _breath.ScaleY = 1 + pulse * amp;
+                _breath.ScaleX = 1 - pulse * amp * 0.35;
+                _bob.Y = Math.Sin(_t * speed * 1.1 * Math.PI) * (_mood == Mood.Sleepy ? 1 : 3);
+            }
             double cpu = Cpu / 100.0;
             _glow.Opacity = 0.12 + cpu * (0.22 + 0.15 * (0.5 + 0.5 * Math.Sin(_t * 2)));
             _glowInner.Color = Color.FromArgb(100, ClawdBody.R, ClawdBody.G, ClawdBody.B);
@@ -914,9 +925,12 @@ namespace DeskPet
             if (_stretch > 0)
             {
                 _stretch = Math.Max(0, _stretch - dt);
-                double phase = _stretchP >= 0 ? _stretchP : 1 - _stretch / StretchDur;
-                stretch = Math.Sin(Math.Max(0, Math.Min(1, phase)) * Math.PI);
-                _breath.ScaleY += 0.18 * stretch; _breath.ScaleX -= 0.06 * stretch; _bob.Y -= 8 * stretch;
+                if (!clipActive)
+                {
+                    double phase = _stretchP >= 0 ? _stretchP : 1 - _stretch / StretchDur;
+                    stretch = Math.Sin(Math.Max(0, Math.Min(1, phase)) * Math.PI);
+                    _breath.ScaleY += 0.18 * stretch; _breath.ScaleX -= 0.06 * stretch; _bob.Y -= 8 * stretch;
+                }
             }
             foreach (Rectangle r in _pixelParts) r.RenderTransform = new TranslateTransform(0, -stretch * 4);
             _jitter = _mood == Mood.Anxious ? Math.Sin(_t * 40) * 1.6 : _jitter * 0.9;
