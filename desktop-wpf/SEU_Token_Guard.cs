@@ -37,8 +37,6 @@ namespace DeskPet
         const double Head = 46;               // headroom so a stretch is not clipped
         const double CollapsedH = PetSize + Head;
         const double PanelW = 236, PanelH = 122;
-        const double PanelX = 12, PanelY = 264;
-        const double FullH = 394;
         const double PanelX = 12, PanelY = 264 + Head;
         const double FullH = 394 + Head;
 
@@ -83,7 +81,6 @@ namespace DeskPet
         Color _curMouth = Color.FromRgb(0x24, 0x28, 0x33);
 
         double _blinkTimer = 2.0, _blink;
-        double _stretch;
         double _stretch;                      // seconds left in the stretch animation
         const double StretchDur = 2.6;
         double _stretchP = -1;                // preview override for the stretch phase
@@ -112,7 +109,6 @@ namespace DeskPet
             ShowInTaskbar = true;
             ResizeMode = ResizeMode.NoResize;
             Width = PetSize;
-            Height = PetSize;
             Height = CollapsedH;
             Title = "Desk Pet";
 
@@ -515,7 +511,6 @@ namespace DeskPet
             }
             else
             {
-                Height = PetSize;
                 Height = CollapsedH;
             }
         }
@@ -629,13 +624,15 @@ namespace DeskPet
         }
 
         void SetMouth(double smile, double squiggle)
+        {
+            SetMouth(smile, squiggle, 0);
+        }
+
         void SetMouth(double smile, double squiggle, double open)
         {
             PathGeometry g = new PathGeometry();
             PathFigure f = new PathFigure();
             f.StartPoint = new Point(Cx - 20, Cy + 30);
-            if (squiggle > 0.5)
-
             if (open > 0.05)
             {
                 // Yawn: a round open mouth (drawn as a closed ellipse path).
@@ -836,7 +833,6 @@ namespace DeskPet
             _jitter = _mood == Mood.Anxious ? Math.Sin(_t * 40.0) * 1.6 : _jitter * (1 - k);
             Canvas.SetLeft(_stage, _jitter);
 
-            SetMouth(smile, squiggle);
             SetMouth(smile, squiggle, yawn);
         }
 
@@ -874,7 +870,6 @@ namespace DeskPet
 
             // Render the canvas itself; rendering an unshown Window yields blank.
             double w = PetSize;
-            double h = panel ? FullH : PetSize;
             double h = panel ? FullH : CollapsedH;
 
             Canvas host = new Canvas();
