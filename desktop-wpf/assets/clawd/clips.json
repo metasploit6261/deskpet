@@ -120,7 +120,7 @@
     50
    ],
    "source": "reference/physics-clawd-pet/skins/clawd/gif/clawd-dangle.gif",
-   "scale": 0.6154
+   "scale": 1.0909
   },
   "tumble": {
    "dir": "tumble/",
@@ -144,7 +144,7 @@
     60
    ],
    "source": "reference/physics-clawd-pet/skins/clawd/gif/clawd-tumble.gif",
-   "scale": 0.5825
+   "scale": 0.6792
   },
   "parachute": {
    "dir": "parachute/",

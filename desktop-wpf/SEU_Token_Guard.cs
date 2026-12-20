@@ -127,6 +127,12 @@ namespace DeskPet
         bool _procVisible = true;
         Mood _prevMood = Mood.Content;
 
+        // 窗口固定铺满工作区，宠物在窗口内移动（不再移动窗口本身）。
+        // AllowsTransparency 的分层窗口在部分显卡/驱动上拖动会留残影，
+        // 改成“窗口不动、只动内容”从根上规避。
+        Canvas _outer;
+        double _petX, _petY;
+
         public DeskPetWindow()
         {
             _statePath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "deskpet_state.txt");
@@ -142,8 +148,13 @@ namespace DeskPet
             Topmost = true;
             ShowInTaskbar = true;
             ResizeMode = ResizeMode.NoResize;
-            Width = PetSize;
-            Height = CollapsedH;
+            // 窗口铺满主屏工作区；宠物位置由 _petX/_petY 控制
+            Rect work = SystemParameters.WorkArea;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = work.Left;
+            Top = work.Top;
+            Width = work.Width;
+            Height = work.Height;
             Title = "Desk Pet";
 
             BuildVisuals();
@@ -208,7 +219,12 @@ namespace DeskPet
             Canvas.SetTop(_clipImage, 0);     // 画布底边 y=168 = 脚底
             _stage.Children.Add(_clipImage);
 
-            Content = _root;
+            Rect work = SystemParameters.WorkArea;
+            _outer = new Canvas { Width = work.Width, Height = work.Height };
+            _outer.Children.Add(_root);
+            Canvas.SetLeft(_root, _petX);
+            Canvas.SetTop(_root, _petY);
+            Content = _outer;
         }
 
         // 按 skin.json 的 5×8 眼睛像素图绘制当前表情
@@ -405,8 +421,12 @@ namespace DeskPet
         void OnLoaded(object sender, RoutedEventArgs e)
         {
             Rect work = SystemParameters.WorkArea;
-            Left = work.Right - Width - 40;
-            Top = work.Bottom - Height - 40;
+            Left = work.Left;
+            Top = work.Top;
+            Width = work.Width;
+            Height = work.Height;
+            _outer.Width = work.Width;
+            _outer.Height = work.Height;
 
             // Restore last position if we have one, otherwise sit on the left
             // side (clear of the usual chat / editor windows) and centre it
@@ -423,8 +443,8 @@ namespace DeskPet
                         double.TryParse(parts[0], out px) &&
                         double.TryParse(parts[1], out py))
                     {
-                        Left = px;
-                        Top = py;
+                        _petX = px - work.Left;
+                        _petY = py - work.Top;
                         placed = true;
                     }
                 }
@@ -433,8 +453,8 @@ namespace DeskPet
 
             if (!placed)
             {
-                Left = work.Left + 48;
-                Top = work.Top + (work.Height - Height) / 2;
+                _petX = 48;
+                _petY = Math.Max(0, (work.Height - CollapsedH) / 2);
             }
             ClampToWorkArea();
 
@@ -456,10 +476,10 @@ namespace DeskPet
                 string diag = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "deskpet_where.txt");
                 System.IO.File.WriteAllText(diag, string.Format(
                     "workarea L={0:F1} T={1:F1} R={2:F1} B={3:F1}\n" +
-                    "window   L={4:F1} T={5:F1} W={6:F1} H={7:F1}\n" +
+                    "pet      L={4:F1} T={5:F1} W={6:F1} H={7:F1}\n" +
                     "dpiX={8:F2} dpiY={9:F2}\n",
                     work.Left, work.Top, work.Right, work.Bottom,
-                    Left, Top, Width, Height,
+                    work.Left + _petX, work.Top + _petY, PetSize, _panelOpen ? FullH : CollapsedH,
                     VisualTreeHelper.GetDpi(this).PixelsPerDip,
                     VisualTreeHelper.GetDpi(this).PixelsPerDip));
             }
@@ -483,22 +503,41 @@ namespace DeskPet
         void ClampToWorkArea()
         {
             Rect work = SystemParameters.WorkArea;
-            double maxLeft = work.Right - Width;
-            double maxTop = work.Bottom - Height;
-            if (Left > maxLeft) Left = maxLeft;
-            if (Top > maxTop) Top = maxTop;
-            if (Left < work.Left) Left = work.Left;
-            if (Top < work.Top) Top = work.Top;
+            double boxH = _panelOpen ? FullH : CollapsedH;
+            double maxX = Math.Max(0, work.Width - PetSize);
+            double maxY = Math.Max(0, work.Height - boxH);
+            if (_petX > maxX) _petX = maxX;
+            if (_petY > maxY) _petY = maxY;
+            if (_petX < 0) _petX = 0;
+            if (_petY < 0) _petY = 0;
+            ApplyPetPosition();
+        }
+
+        void ApplyPetPosition()
+        {
+            if (_root != null)
+            {
+                Canvas.SetLeft(_root, _petX);
+                Canvas.SetTop(_root, _petY);
+            }
         }
 
         void OnMouseDown(object sender, MouseButtonEventArgs e)
         {
+            Point pos = e.GetPosition(this);
+            // 面板区域用“根画布坐标”判断（窗口现在铺满工作区，pos 是窗口坐标）
+            Point rp = e.GetPosition(_root);
+            // 点击面板时不要开始拖动（也不触发开关面板）
+            if (_panelOpen && rp.X >= PanelX && rp.X <= PanelX + PanelW &&
+                rp.Y >= PanelY && rp.Y <= PanelY + PanelH)
+                return;
+
             _dragging = true;
             _moved = false;
-            _dragStart = e.GetPosition(this);
+            _dragStart = pos;
             _throwVx = _throwVy = 0;
             _airborne = false;
-            _winStart = new Point(Left, Top);
+            _winStart = new Point(_petX, _petY);
             // 轨迹必须用屏幕坐标：窗口跟着鼠标移动，窗口内坐标几乎不变，测不出速度
             Point sp = ScreenPoint(e);
             _vel.Clear();
@@ -526,8 +565,9 @@ namespace DeskPet
             if (!_moved && (Math.Abs(dx) > 3 || Math.Abs(dy) > 3)) _moved = true;
             if (_moved)
             {
-                Left = _winStart.X + dx;
-                Top = _winStart.Y + dy;
+                _petX = _winStart.X + dx;
+                _petY = _winStart.Y + dy;
+                ClampToWorkArea();
             }
         }
 
@@ -546,7 +586,7 @@ namespace DeskPet
                 _throwVx = Math.Max(-2400, Math.Min(2400, vx * 0.95));   // throwMul = 0.95
                 _throwVy = Math.Max(-2400, Math.Min(2400, vy * 0.95));
                 _airborne = Math.Abs(_throwVx) + Math.Abs(_throwVy) > 180;
-                if (!_airborne) SavePosition();
+                if (!_airborne) { ClampToWorkArea(); SavePosition(); }
             }
         }
 
@@ -555,8 +595,10 @@ namespace DeskPet
             try
             {
                 string posPath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "deskpet_pos.txt");
+                Rect work = SystemParameters.WorkArea;
                 System.IO.File.WriteAllText(posPath,
-                    string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:F0},{1:F0}", Left, Top));
+                    string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "{0:F0},{1:F0}", work.Left + _petX, work.Top + _petY));
             }
             catch { }
         }
@@ -566,6 +608,8 @@ namespace DeskPet
             if (ContextMenu != null)
             {
                 ContextMenu.PlacementTarget = this;
+                // 窗口现在铺满工作区，菜单必须跟随鼠标，否则会跑到屏幕左上角
+                ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
                 ContextMenu.IsOpen = true;
             }
         }
@@ -574,16 +618,8 @@ namespace DeskPet
         {
             _panelOpen = open;
             _panel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-            if (open)
-            {
-                Height = FullH;
-                Rect work = SystemParameters.WorkArea;
-                if (Top + Height > work.Bottom) Top = Math.Max(work.Top, work.Bottom - Height);
-            }
-            else
-            {
-                Height = CollapsedH;
-            }
+            // 窗口本身不再改大小；面板展开/收起后重新夹紧宠物位置
+            ClampToWorkArea();
         }
 
         void StartStretch()
@@ -610,26 +646,28 @@ namespace DeskPet
             {
                 Rect work = SystemParameters.WorkArea;
                 _throwVy += Gravity * dt;
-                Left += _throwVx * dt;
-                Top += _throwVy * dt;
-                double right = work.Right - Width;
-                double bottom = work.Bottom - Height;
-                if (Left < work.Left) { Left = work.Left; _throwVx = Math.Abs(_throwVx) * Bounce; }
-                else if (Left > right) { Left = right; _throwVx = -Math.Abs(_throwVx) * Bounce; }
-                if (Top < work.Top) { Top = work.Top; _throwVy = Math.Abs(_throwVy) * Bounce; }
-                else if (Top > bottom)
+                _petX += _throwVx * dt;
+                _petY += _throwVy * dt;
+                double right = Math.Max(0, work.Width - PetSize);
+                double bottom = Math.Max(0, work.Height - (_panelOpen ? FullH : CollapsedH));
+                if (_petX < 0) { _petX = 0; _throwVx = Math.Abs(_throwVx) * Bounce; }
+                else if (_petX > right) { _petX = right; _throwVx = -Math.Abs(_throwVx) * Bounce; }
+                if (_petY < 0) { _petY = 0; _throwVy = Math.Abs(_throwVy) * Bounce; }
+                else if (_petY > bottom)
                 {
-                    Top = bottom;
+                    _petY = bottom;
                     if (_throwVy > 180) _throwVy = -_throwVy * Bounce;
                     else _throwVy = 0;
                     _throwVx *= 0.70;   // physics-clawd-pet: floorFriction
                 }
-                if (Math.Abs(_throwVy) < 8 && Math.Abs(_throwVx) < 8 && Top >= bottom - 0.5)
+                if (Math.Abs(_throwVy) < 8 && Math.Abs(_throwVx) < 8 && _petY >= bottom - 0.5)
                 {
                     _airborne = false;
                     _throwVx = _throwVy = 0;
+                    ClampToWorkArea();
                     SavePosition();
                 }
+                ApplyPetPosition();
             }
 
             // Full-screen windows can steal the topmost slot; take it back a
@@ -905,6 +943,9 @@ namespace DeskPet
         {
             _stretchP = -1;
 
+            // 从 _outer 里摘下来，才能挂到离屏宿主上（一个元素只能有一个视觉父级）
+            if (_root.Parent is Panel)
+                ((Panel)_root.Parent).Children.Remove(_root);
             Content = null;   // detach so the canvas can be hosted for offscreen render
 
             // Render the canvas itself; rendering an unshown Window yields blank.
@@ -947,15 +988,16 @@ namespace DeskPet
                     Rect work = SystemParameters.WorkArea;
                     File.WriteAllText(path + ".txt", string.Format(
                         System.Globalization.CultureInfo.InvariantCulture,
-                        "windowDip L={0:F1} T={1:F1} W={2:F1} H={3:F1}\n" +
+                        "petDip    L={0:F1} T={1:F1} W={2:F1} H={3:F1}\n" +
                         "workDip   L={4:F1} T={5:F1} R={6:F1} B={7:F1}\n",
-                        Left, Top, ActualWidth, ActualHeight,
+                        work.Left + _petX, work.Top + _petY, PetSize,
+                        _panelOpen ? FullH : CollapsedH,
                         work.Left, work.Top, work.Right, work.Bottom));
 
-                    int w = (int)Math.Max(1, ActualWidth);
-                    int h = (int)Math.Max(1, ActualHeight);
+                    int w = (int)Math.Max(1, PetSize);
+                    int h = (int)Math.Max(1, _panelOpen ? FullH : CollapsedH);
                     RenderTargetBitmap bmp = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
-                    bmp.Render(this);
+                    bmp.Render(_root);
                     PngBitmapEncoder enc = new PngBitmapEncoder();
                     enc.Frames.Add(BitmapFrame.Create(bmp));
                     using (FileStream fs = new FileStream(path, FileMode.Create))

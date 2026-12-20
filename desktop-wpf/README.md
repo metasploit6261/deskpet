@@ -172,3 +172,13 @@ SEU_Token_Guard.exe --clip out.png sleep 60
 （gravity 2600、floorRestitution 0.38、floorFriction 0.70）。
 
 素材与许可说明见 `assets/clawd/README.md`（Clawd 形象为同人作品，不属 MIT 范围）。
+## 2026-12-20 修复（拖动重影 / 拖动缩水 / 越界 / 面板误拖）
+
+- **窗口架构**：窗口固定铺满主屏工作区（`AllowsTransparency`、背景为 null、空白处点击穿透），
+  宠物在窗口内用 `_petX/_petY` 移动，**不再移动窗口本身**，规避分层窗口拖动时的残影。
+  右键菜单改为跟随鼠标（`PlacementMode.MousePoint`）。
+- **越界**：拖动和抛出全程把宠物夹紧在工作区内（夹紧高度按面板是否展开取 `CollapsedH/FullH`），
+  不再把面板或宠物拖出屏幕。
+- **拖动动画**：`dangle` / `tumble` 素材改为逐帧按角色身体对齐（角色保持约 144px 宽），
+  拖动时不再缩水；点击面板不再触发拖动/开关面板。
+- 生成脚本 `scripts/make_desktop_clips.py` 已同步更新。

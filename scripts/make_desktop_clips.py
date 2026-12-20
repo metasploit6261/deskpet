@@ -28,6 +28,14 @@ CANVAS_W, CANVAS_H = 240, 168
 ANCHOR_X, ANCHOR_Y = 120, 168
 TARGET_CHAR_W = 144.0
 
+# 这些动画在源 GIF 里整体位移很大（摆动/翻滚），如果按总范围缩放，角色会被缩得很小。
+# 改为“逐帧按角色自身锚点对齐 + 固定缩放”，角色始终保持 144px 宽。
+#   mode: "bottom" = 角色包围盒底边中点；"center" = 角色包围盒中心
+PER_FRAME = {
+    "dangle": ("bottom", ANCHOR_X, ANCHOR_Y),
+    "tumble": ("center", CANVAS_W // 2, CANVAS_H // 2),
+}
+
 # 名字 -> 源文件
 SOURCES = {
     "look": os.path.join(SRC, "gif", "clawd-look.gif"),
@@ -163,11 +171,13 @@ def main():
             remove_cursor(f[0])
 
         char_boxes = []
+        char_heights = []
         union = None
         for rgba, _ in frames:
             cb = orange_bbox(rgba) if name != "ghost" else None
             if cb:
                 char_boxes.append(cb[2] - cb[0])
+                char_heights.append(cb[3] - cb[1])
             bb = content_bbox(rgba)
             if bb:
                 if union is None:
@@ -180,7 +190,15 @@ def main():
             continue
 
         uw, uh = union[2] - union[0], union[3] - union[1]
-        if name == "ghost":
+        per_frame_mode = PER_FRAME.get(name)     # None 或 (mode, target_x, target_y)
+        target_x = target_y = None
+        if per_frame_mode is not None:
+            _, target_x, target_y = per_frame_mode
+            median_char_w = statistics.median(char_boxes) if char_boxes else 144.0
+            median_char_h = statistics.median(char_heights) if char_heights else 90.0
+            scale = min(TARGET_CHAR_W / median_char_w, 160.0 / median_char_h)
+            ax = ay = 0.0    # 每帧单独算
+        elif name == "ghost":
             # 幽灵没有橘色身体：按内容整体适配画布
             scale = min(CANVAS_W / uw, CANVAS_H / uh)
             ax, ay = (union[0] + union[2]) / 2.0, union[3]
@@ -206,13 +224,29 @@ def main():
                 os.remove(os.path.join(clip_dir, f))
 
         delays = []
+        last_ax, last_ay = ax, ay
         for i, (rgba, delay) in enumerate(frames):
+            if per_frame_mode is not None:
+                cb = orange_bbox(rgba)
+                if cb:
+                    if per_frame_mode[0] == "bottom":
+                        ax, ay = (cb[0] + cb[2]) / 2.0, cb[3]
+                    else:
+                        ax, ay = (cb[0] + cb[2]) / 2.0, (cb[1] + cb[3]) / 2.0
+                else:
+                    ax, ay = last_ax, last_ay
+                last_ax, last_ay = ax, ay
+
             sw = max(1, int(round(rgba.width * scale)))
             sh = max(1, int(round(rgba.height * scale)))
             scaled = rgba.resize((sw, sh), Image.LANCZOS)
             canvas = Image.new("RGBA", (CANVAS_W, CANVAS_H), (0, 0, 0, 0))
-            left = int(round(ANCHOR_X - ax * scale))
-            top = int(round(ANCHOR_Y - ay * scale))
+            if per_frame_mode is not None:
+                left = int(round(target_x - ax * scale))
+                top = int(round(target_y - ay * scale))
+            else:
+                left = int(round(ANCHOR_X - ax * scale))
+                top = int(round(ANCHOR_Y - ay * scale))
             canvas.alpha_composite(scaled, (max(0, left), max(0, top)),
                                    (max(0, -left), max(0, -top)))
             canvas.save(os.path.join(clip_dir, "frame_%03d.png" % i), optimize=True)
