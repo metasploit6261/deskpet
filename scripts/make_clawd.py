@@ -1,4 +1,7 @@
-"""把官方 Clawd 逐帧图转成固件可用的像素表。
+"""【历史脚本】把官方 Clawd 逐帧图转成固件可用的像素表。
+
+非最终流程（最终固件动画由 scripts/make_clawd_states.py 生成）；
+源图目录用环境变量 CLAWD_FRAMES_DIR 指定，默认 vendor/clawd-frames。
 
 关键：源图一个美术像素 = 10x10 真实像素，原生分辨率是 120x80。
 之前误判成 12x8 把细节丢光了，这里从 120x80 用 2:1 盒式降采样到 60x40。
@@ -9,9 +12,10 @@ import os
 
 from PIL import Image
 
-SRC = r"C:\Users\114514\Desktop\逐帧PNG"
-OUT_H = r"D:\大肥鱼\deskpet\firmware\src\pet_clawd.h"
-OUT_PNG = r"D:\大肥鱼\deskpet\scripts\_clawd_preview.png"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = os.environ.get("CLAWD_FRAMES_DIR", os.path.join(ROOT, "vendor", "clawd-frames"))
+OUT_H = os.path.join(ROOT, "firmware", "src", "pet_clawd.h")
+OUT_PNG = os.path.join(ROOT, "scripts", "_clawd_preview.png")
 
 NATIVE_BLOCK = 10          # 每个美术像素 10x10
 NATIVE_W, NATIVE_H = 120, 80

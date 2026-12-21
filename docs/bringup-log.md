@@ -90,10 +90,10 @@
 - 规则：注释里别写"星号紧跟斜杠"
 
 ### 坑 9：把 `.platformio` 搬到 D 盘，联接却建不起来
-- 现象：`robocopy /MOVE` 之后，`C:\Users\114514\.platformio` 还剩 23 个文件（`.pyd`/`.dll`），`mklink /J` 报"目标已存在"，`pio.exe` 也找不到了
+- 现象：`robocopy /MOVE` 之后，`%USERPROFILE%\.platformio` 还剩 23 个文件（`.pyd`/`.dll`），`mklink /J` 报"目标已存在"，`pio.exe` 也找不到了
 - 原因：搬的时候 VS Code 还开着，占着这些文件，`robocopy` 搬不动就留下了
 - 解法：**先关掉所有 VS Code 进程** → 删残留 → `mklink /J`
-- 结果：`C:\Users\114514\.platformio` 现在是 `[D:\pio-core]` 的目录联接，2.5 GB 实际存在 D 盘
+- 结果：`%USERPROFILE%\.platformio` 现在是 `[D:\pio-core]` 的目录联接，2.5 GB 实际存在 D 盘
 - 注意：这个目录现在**看起来像普通文件夹**，删它只删链接不删数据；备份时要备份 `D:\pio-core`
 
 ### 坑 10：屏幕上半部分偶发"雪花"，按 RST 后恢复

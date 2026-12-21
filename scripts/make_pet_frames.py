@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-把 PNG 序列帧打包成板子直接能用的二进制资源。
+【历史脚本】把 PNG 序列帧打包成板子直接能用的二进制资源（非最终流程）。
 
 用法：
-    python make_pet_frames.py
+    python make_pet_frames.py --src <逐帧PNG根目录>
 
-输入（默认路径，可用 --src 改）：
-    D:\\BaiduNetdiskDownload\\wink\\*.png      3 帧
-    D:\\BaiduNetdiskDownload\\weak\\*.png      5 帧
-    D:\\BaiduNetdiskDownload\\smoking\\*.png   5 帧
+输入（默认路径，可用 --src 或环境变量 PET_FRAMES_SRC 改）：
+    <根目录>/wink/*.png      3 帧
+    <根目录>/weak/*.png      5 帧
+    <根目录>/smoking/*.png   5 帧
 
 输出：
     firmware/src/pet_frames.bin
@@ -30,7 +30,7 @@ import sys
 
 from PIL import Image
 
-DEFAULT_SRC = r"D:\BaiduNetdiskDownload"
+DEFAULT_SRC = os.environ.get("PET_FRAMES_SRC", r"D:\frames")
 GROUPS = [("wink", 3), ("weak", 5), ("smoking", 5)]
 
 

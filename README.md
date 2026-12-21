@@ -5,7 +5,7 @@
 - **队伍**：SEU_Token_Guard
 - **赛事**：东南大学第一届新生 AI 创客大赛
 - **硬件**：LILYGO T-Display-S3 Touch（ESP32-S3，1.9" 170×320 屏，电容触摸）
-- **通信**：BLE NUS（Nordic UART Service），1Hz 推送 + 变化即推
+- **通信**：BLE NUS（Nordic UART Service），1Hz 推送
 
 ## 目录结构
 
@@ -14,7 +14,7 @@
 | `firmware/` | 板子固件（PlatformIO 工程）。`src/main.cpp` 主逻辑、`src/pet_states.h` 动画帧数据、`src/pet_glyphs.h` 中文字形点阵 |
 | `host/` | PC 端 Python 程序：`nus_client.py` 蓝牙守护进程、`codex_source.py` ChatGPT 日志源、`ai_apps.py` 进程 I/O 兜底、`ai_proxy.py` 用量代理、`doctor.py` 链路体检、`gpt_quota.py` 额度查询 |
 | `dsh-plugin/` | DeepSeek Harness 状态桥插件（订阅 agent 事件 → 写状态文件；同时实现板端授权） |
-| `desktop-wpf/` | Windows 桌面版桌宠（C# WPF，单个 `SEU_Token_Guard.cs`；来自 Gitee 仓库） |
+| `desktop-wpf/` | Windows 桌面版桌宠（C# WPF：`SEU_Token_Guard.cs` + `ClipLibrary.cs` + `Physics.cs` + 播片素材；原型来自 Gitee 仓库；自包含版在 `publish/win-x64/`） |
 | `reference/` | 参考仓库 physics-clawd-pet（MIT，含源码与 UI 素材，见 `reference/README.md`） |
 | `poster/` | 易拉宝源文件（HTML + CSS，80×180cm）与导出的 PDF |
 | `docs/` | `project-brief.md` 项目简介、`team-plan.md` 角色与协议、`dsh-plugin.md` 插件说明、`bringup-log.md` 踩坑记录 |
@@ -73,6 +73,7 @@ powershell -ExecutionPolicy Bypass -File render.ps1   # HTML → PDF
 
 - 固件：PlatformIO（`espressif32@6.5.0`）、TFT_eSPI、TouchLib、ESP32 BLE Arduino
 - 主机：Python 3 + `bleak`（蓝牙）
+- 桌面端：.NET 8 SDK（仅构建/发布 WPF 桌宠需要；直接用 `publish/win-x64/` 的自包含 exe 不需要安装 .NET）
 
 ## 协议（BLE NUS）
 
@@ -84,7 +85,7 @@ UUID：Service `6E400001-…` / PC→板 `6E400002-…`（Write） / 板→PC `6
 ```
 `v` 版本 / `t` token 数 / `l` 额度 / `c` CPU% / `s` 状态（Content/Energetic/Tired/Sleepy）/ `ap` 授权请求标记 / `ai` 请求 id / `at` 工具名
 
-命令（PC → 板）：`{"cmd":"pause"}` `{"cmd":"resume"}` `{"cmd":"sleep"}` `{"cmd":"ping"}`
+命令（PC → 板）：`{"cmd":"pause"}` `{"cmd":"resume"}` `{"cmd":"sleep"}`
 
 ## 参赛提交材料
 

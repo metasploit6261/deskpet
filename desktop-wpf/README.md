@@ -12,14 +12,14 @@
 | 主形象 | ✅ **已改为 Clawd**（16×10 像素网格，矢量矩形） |
 | 表情映射 | ✅ **已实现**：Mood → skin.json 的 faces（含眨眼/泪） |
 | 离线渲染预览 | ✅ **已验证**：`--shot out.png panel <progress>`；播片用 `--clip out.png <name> [frame]` |
-| 实时窗口运行 | ✅ 用户已确认可运行（自包含版）；本轮 Clawd 改动只做了离线验证 |
+| 实时窗口运行 | ✅ 已实机运行验证（拖动/抛掷、敲电脑、审批联动）；关闭播片浮动修复已提交，待实机复测 |
 | PetState 数据源 | ✅ **已接入**：`host/daemon-status.json` + `~/.dsh/deskpet-state.json`（旧 txt 兜底） |
 
 ## 主形象：Clawd
 
 素材来自 `reference/physics-clawd-pet/skins/clawd/skin.json`（MIT，只读引用）：
 
-- 16×10 像素网格，每格 12px（`Pixel` 常量），舞台 260×260
+- 16×10 像素网格，每格 9px（`Pixel` 常量），舞台 260×260
 - 颜色：身体 `#D77757`、眼睛 `#141413`、眼泪 `#8FD0FF`
 - 部件：身体 12×8、左右钳臂 2×2、四条腿 1×2
 - 眼睛：5×8 像素图案，按 skin.json 的 `faces` 绘制
@@ -38,25 +38,27 @@
 
 ## 怎么构建
 
-需要 .NET 8 SDK（`dotnet`）。本机已把 SDK 下载解压到 `D:\大肥鱼\.dotnet\sdk`（不改系统 PATH）。
+需要 .NET 8 SDK（`dotnet`）。本机开发时 SDK 解压在 `D:\大肥鱼\.dotnet\sdk`（不改系统 PATH）；已安装 SDK 的机器直接用 `dotnet` 即可。
 
 ```powershell
+# 本机专用：把 SDK 指到工作区（其他机器可跳过这几行）
 $env:DOTNET_ROOT = 'D:\大肥鱼\.dotnet\sdk'
 $env:DOTNET_CLI_HOME = 'D:\大肥鱼\.dotnet\cli-home'
 $env:NUGET_PACKAGES = 'D:\大肥鱼\.dotnet\nuget'
 cd D:\大肥鱼\deskpet\desktop-wpf
-& 'D:\大肥鱼\.dotnet\sdk\dotnet.exe' build -c Release --no-restore
+& 'D:\大肥鱼\.dotnet\sdk\dotnet.exe' build -c Release
 ```
 
-> 受限沙箱中把 `TEMP`/`TMP` 指到工作区即可离线编译；首次还原需要 `APPDATA`/`LOCALAPPDATA` 或完整权限。
-> 本机系统只装了 .NET 7 运行时，所以 exe 需要下面的自包含发布版。
+> 首次构建会自动 restore；自包含发布（win-x64）需要联网拉取运行时包，之后可离线 `--no-restore`。
+> 本机系统只装了 .NET 7 运行时，所以双击 exe 需要下面的自包含发布版。
 
 ## 怎么运行（双击）
 
 使用**自包含发布**版本（.NET 8 运行时已打包）：
 
 ```
-desktop-wpf\publish\win-x64\SEU_Token_Guard.exe      ← 双击这个
+D:\大肥鱼\deskpet\启动桌宠.bat    ← 推荐：一键启动 PC 守护进程 + 桌面桌宠
+desktop-wpf\publish\win-x64\SEU_Token_Guard.exe      ← 或直接双击这个
 ```
 
 `bin\Release\net8.0-windows\` 下的是框架依赖版，本机会弹
@@ -68,7 +70,7 @@ desktop-wpf\publish\win-x64\SEU_Token_Guard.exe      ← 双击这个
 & 'D:\大肥鱼\.dotnet\sdk\dotnet.exe' publish -c Release -r win-x64 --self-contained true -o publish\win-x64
 ```
 
-`publish/` 不进 git（`.gitignore`），展开约 160MB；`dist\desktop-pet-win-x64.zip`（67MB）可直接分发。
+`publish/` 不进 git（`.gitignore`），展开约 160MB；`dist\desktop-pet-win-x64.zip`（约 70MB）可直接分发。
 
 ## 离线渲染 / 调试
 
@@ -88,13 +90,16 @@ SEU_Token_Guard.exe --state out.txt
 
 | 文件 | 内容 |
 |---|---|
-| `SEU_Token_Guard.cs` | 窗口逻辑、Clawd 像素绘制、表情与动画 |
+| `SEU_Token_Guard.cs` | 窗口逻辑、Clawd 像素绘制、表情、播片触发与动画 |
+| `ClipLibrary.cs` | 加载 `assets/clawd/clips.json` 并按帧延时播放 |
+| `Physics.cs` | 移植自 physics-clawd-pet 的 `VelocitySampler`（抛掷速度最小二乘拟合）|
 | `DesktopSupport.cs` | `SystemMonitor` / `PetState`（真实数据源读取）|
-| `Program.cs` | 入口（原文件没有 Main），支持 `--shot` / `--state` |
+| `Program.cs` | 入口（原文件没有 Main），支持 `--shot` / `--state` / `--clip` |
 | `SEU_Token_Guard.csproj` | WPF 工程（`net8.0-windows`）|
 | `app.manifest` | 高 DPI 感知 |
-| `NuGet.config` | 清空包源（无外部依赖，便于离线构建）|
-| `preview_panel.png` / `preview_idle.png` / `preview_error.png` / `preview_stuck.png` | 离线渲染的验证截图 |
+| `NuGet.config` | NuGet 源（nuget.org；发布自包含版时需要拉 win-x64 运行时包）|
+| `assets/clawd/` | 播片帧序列 + `clips.json`（见 `assets/clawd/README.md`）|
+| `preview_panel.png` / `clip_*.png` 等 | 离线渲染的验证截图 |
 
 ## 数据源（实时接入）
 
@@ -143,14 +148,16 @@ SEU_Token_Guard.exe --state out.txt
 
 - `SystemMonitor` 用 Win32 的 `GetSystemTimes` / `GlobalMemoryStatusEx`（系统级），不是进程级
 - `Quota`（AI 额度百分比）暂无真实接口，面板显示 `--`
-- 实时窗口本轮只做了离线渲染验证，Clawd 改动的真人交互测试未做
-- 桌面版与硬件版共享 `host/daemon-status.json`，但尚未做统一启动器/托盘
+- 未做单实例防护：重复启动会出现多只桌宠（右键菜单「退出」可结束）
+- 窗口固定铺满主屏工作区（透明、空白处点击穿透），多显示器/DPI 变化的专门适配未做
+- 暂无托盘图标；统一启动用仓库根目录的 `启动桌宠.bat`（守护进程 + 桌宠）
 
 ## Clawd 播片动画（2026-12-20）
 
-从 `reference/physics-clawd-pet` 的演示动画提取，统一成透明底、240×168 的帧序列
-（共 460 帧、约 2MB），放在 `assets/clawd/`，由 `ClipLibrary` 加载、`SEU_Token_Guard.cs`
-按帧延时播放。生成脚本：`scripts/make_desktop_clips.py`。
+素材大部分来自 `reference/physics-clawd-pet` 的演示动画；`typing` 来自 `vendor/clawd-gif/clawd-typing.gif`（官方 Clawd）。
+统一成透明底帧序列（共 505 帧、约 3MB；`typing` 画布 240×208，其余 240×168），放在 `assets/clawd/`，
+由 `ClipLibrary` 加载、`SEU_Token_Guard.cs` 按帧延时播放。生成脚本：`scripts/make_desktop_clips.py`
+（重新生成 `typing` 需要 vendor 里的官方 GIF；其余来自 reference）。
 
 | 触发 | 播片 |
 |---|---|
@@ -166,6 +173,7 @@ SEU_Token_Guard.exe --state out.txt
 
 ```powershell
 SEU_Token_Guard.exe --clip out.png sleep 60
+SEU_Token_Guard.exe --clip out.png typing 22
 ```
 
 抛掷速度改用参考项目的 `VelocitySampler`（`Physics.cs`，80ms 窗口最小二乘拟合，

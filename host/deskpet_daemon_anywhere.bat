@@ -1,5 +1,5 @@
 @echo off
-cd /d "D:\´ó·ÊÓã\deskpet\host"
+cd /d "%~dp0"
 chcp 65001 >nul
 title DeskPet Daemon (auto restart)
 
