@@ -59,6 +59,10 @@ py nus_client.py --proxy --dsh --codex --daemon   # 蓝牙守护进程（自动�
 py doctor.py                                       # 链路体检（插件/守护进程/蓝牙）
 ```
 
+**一键启动（推荐）**：双击仓库根目录的 `启动桌宠.bat` —— 会自动检查并启动 PC 守护进程（最小化窗口），再启动桌面桌宠。
+
+**桌面桌宠**：`desktop-wpf/publish/win-x64/SEU_Token_Guard.exe`（自包含，无需安装 .NET 运行时）。
+
 **易拉宝**：
 ```powershell
 cd poster
@@ -81,6 +85,15 @@ UUID：Service `6E400001-…` / PC→板 `6E400002-…`（Write） / 板→PC `6
 `v` 版本 / `t` token 数 / `l` 额度 / `c` CPU% / `s` 状态（Content/Energetic/Tired/Sleepy）/ `ap` 授权请求标记 / `ai` 请求 id / `at` 工具名
 
 命令（PC → 板）：`{"cmd":"pause"}` `{"cmd":"resume"}` `{"cmd":"sleep"}` `{"cmd":"ping"}`
+
+## 参赛提交材料
+
+- `docs/submission/作品说明.txt`（≤500 字，417 字）
+- `docs/submission/AI使用说明.md`
+- `docs/submission/演示视频拍摄指南.md`
+- `docs/submission/提交清单.md`
+- 干净源码包：`dist/deskpet-final-code.zip`（本地生成，不入 git）
+- 第三方素材许可：`NOTICE.md`
 
 ## 关键实测数据
 
