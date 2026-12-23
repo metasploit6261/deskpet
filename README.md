@@ -43,6 +43,8 @@ PC 端守护进程 nus_client.py
    └─ token 显示：按「万」「亿」缩写（自绘 16×16 点阵字形）
 ```
 
+ChatGPT 日志源以 `task_started` / `task_complete` 判定忙闲；如果某一轮只写了 `task_started` 没有 `task_complete`（异常中断等），超过 120 秒没有新事件就按“已结束”处理（`DESKPET_CODEX_STALE_SEC` 可调）。
+
 ## 运行
 
 **固件**（VS Code + PlatformIO）：

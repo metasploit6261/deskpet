@@ -14,9 +14,12 @@ import json
 import os
 import glob
 import time
+from datetime import datetime
 
 CODEX_DIR = os.environ.get("DESKPET_CODEX_DIR") or os.path.expanduser("~/.codex/sessions")
 TAIL_BYTES = 256 * 1024        # 只读文件尾部，日志可能很大
+# 只有 task_started 没有 task_complete 的“卡住”日志：超过这么久没新事件就当任务已结束
+STALE_AFTER_SEC = float(os.environ.get("DESKPET_CODEX_STALE_SEC", "120"))
 
 
 def newest_rollout():
@@ -79,10 +82,13 @@ class CodexSource:
 
             if isinstance(ts, str):
                 try:
-                    # 2026-12-14T08:00:54.078Z
-                    last_ts = time.mktime(time.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S"))
+                    # 2026-12-14T08:00:54.078Z（UTC） -> epoch 秒
+                    last_ts = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
                 except Exception:
-                    pass
+                    try:
+                        last_ts = time.mktime(time.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S"))
+                    except Exception:
+                        pass
 
             if typ == "event_msg":
                 kind = payload.get("type")
@@ -116,19 +122,34 @@ class CodexSource:
         except Exception:
             return self.cache
         key = (path, stat.st_size, int(stat.st_mtime))
+        now = time.time()
         if getattr(self, "_key", None) == key:
             self.cache["available"] = True
+            # 文件没变也要检查是否已经“安静”太久（只有 task_started 的日志会卡在 running）
+            if self.cache.get("running"):
+                last_seen = max(self.cache.get("ts") or 0.0, os.path.getmtime(path))
+                if now - last_seen > STALE_AFTER_SEC:
+                    self.cache["running"] = False
+                    self.cache["stale"] = True
             return self.cache
         self._key = key
 
         records = tail_records(path)
         state, tokens, ts = self._parse(records)
+        running = state == "running"
+        stale = False
+        if running:
+            last_seen = max(ts or 0.0, os.path.getmtime(path))
+            if now - last_seen > STALE_AFTER_SEC:
+                running = False
+                stale = True
         self.cache = {
-            "running": state == "running",
+            "running": running,
             "tokens": tokens,
             "path": path,
             "ts": ts,
             "available": True,
+            "stale": stale,
         }
         return self.cache
 
